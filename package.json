@@ -1,0 +1,36 @@
+{
+  "name": "citehub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CiteHub: an MCP literature search, validation, and reading service on Cloudflare Workers",
+  "scripts": {
+    "dev": "wrangler dev --env-file .cloudflare-env",
+    "dev:local": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:migrate:local": "wrangler d1 migrations apply citehub-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply citehub-db --remote",
+    "smoke": "node scripts/smoke.mjs",
+    "check": "pnpm typecheck && pnpm test"
+  },
+  "dependencies": {
+    "@firecrawl/pdf-inspector-wasm": "1.27.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "fast-xml-parser": "5.12.1",
+    "linkedom": "0.18.15",
+    "turndown": "7.2.5",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "^24.0.0",
+    "@types/turndown": "5.0.6",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.175.0"
+  },
+  "packageManager": "pnpm@12.29.0"
+}

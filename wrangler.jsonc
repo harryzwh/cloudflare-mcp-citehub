@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "citehub",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "citehub-db",
+      "database_id": "2dd95ec6-29ea-4c75-bef4-824a7a16179f",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "PDF_BUCKET",
+      "bucket_name": "citehub-pdfs"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PAPER_PROCESSOR",
+        "class_name": "PaperProcessor"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PaperProcessor"]
+    }
+  ],
+  "vars": {
+    "SCINET_ENABLED": "true"
+  }
+}

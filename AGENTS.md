@@ -1,0 +1,242 @@
+# CiteHub
+
+CiteHub is an MCP-based literature management service. It searches arXiv and OpenAlex, validates and corrects BibTeX entries, caches full text on demand, and serves papers through MCP resources.
+
+## Stack and Constraints
+
+- TypeScript + pnpm. Deployment target: Cloudflare Workers (Workers Free plan). Local development uses Wrangler to emulate the runtime.
+- Production storage and compute: Cloudflare D1, R2, and SQLite-backed Durable Objects.
+- Current phase: implement and test locally only. **Do not deploy to Cloudflare until the user explicitly gives the deployment instruction.**
+- `.cloudflare-env` contains local development secrets (`CLOUDFLARE_API_TOKEN`, `MCP_AUTH_TOKEN`, `OPENALEX_API_KEY`, `UNPAYWALL_EMAIL`). Never commit, print, or leak them. Inject them locally through `.dev.vars` or a Wrangler env file; store them as Worker secrets / runtime vars in production.
+- Workers Free hard limits: 10 ms CPU per regular Worker request, 50 subrequests per request, 128 MB memory, and 100,000 requests per day. SQLite-backed Durable Objects are available on the Free plan and get 30 s of CPU per request by default. Heavy full-text processing must therefore run inside a Durable Object; do not replace `@firecrawl/pdf-inspector-wasm` with Workers AI.
+- **All repository documentation, code comments, identifiers, log messages, and user-facing messages must be written in English.**
+
+## Grilling sessions
+
+When running a grilling session (`grilling`, `grill-me`, `grill-with-docs`, or any skill built on them), ask each round's frontier questions using the `question` tool instead of a plain-text block:
+
+- Give each question a short header and the question itself.
+- Offer 2-4 concrete options. Put the recommended answer first and mark it `(Recommended)`.
+- Keep option descriptions to a sentence.
+- Don't add a manual "other" option, the tool already provides a freeform slot.
+- Batch the whole frontier into as few `question` calls as the tool's per-call question limit allows.
+
+## Agreed Contracts
+
+### 1. Access, Authentication, and Data Scope
+
+- MCP endpoint: `/mcp`, **stateless Streamable HTTP** with JSON responses. No SSE sessions and no Durable Object for protocol sessions.
+- Every `/mcp` request requires `Authorization: Bearer <MCP_AUTH_TOKEN>`; otherwise return 401.
+- Single global shared library: all authenticated calls share the same D1 data and R2 files. No per-user or per-token isolation.
+- PDF download endpoint `/file/{identifier}` is **public and read-only**, because MCP clients and browsers usually cannot attach an Authorization header when opening a download URL. `/file` only reads already-cached PDFs from R2; it never triggers downloads or conversions.
+- An unauthenticated `GET /health` may be provided. It only reports service health and must not expose configuration.
+
+### 2. Domain Model and Identity
+
+- A paper's preprint and formally published version are stored as a **single Paper**. DOI, arXiv ID, PMID, OpenAlex ID, Semantic Scholar ID, and other identifiers live in an identifier alias table and all resolve to the same Paper.
+- **Canonical Paper Key** priority: `DOI` > `arXiv ID` > `bibtex:<hash>`. When neither DOI nor arXiv ID exists, use a stable hash of the normalized BibTeX content.
+- Canonical DOI form omits the `https://doi.org/` prefix and is lowercase. arXiv IDs keep their original form (for example `2401.12345` or `hep-th/9901001`).
+- In `paper://` URIs the identifier keeps its raw slashes, and the last `/` separates the reading level. Percent-encoded identifiers are also accepted. Examples:
+  - `paper://10.1038/nature14539/abs`
+  - `paper://2401.12345/fulltext`
+  - `paper://hep-th/9901001/bibtex`
+  - `paper://smith2024attention/pdf`
+- Citation Keys must resolve uniquely within the library:
+  - Generation rule: first author's family name (ASCII-folded, lowercase, diacritics and whitespace removed) + four-digit year + the first two lowercase title words after removing LaTeX/punctuation and filtering English stop words. If the title has fewer than two content words, use the available words. If non-Latin text yields no ASCII token, fall back to `anon` for the author part and `paper` for the title part.
+  - On a generated-key collision, append `a`, `b`, `c`, ... to the new entry until the key is unique.
+  - A custom Citation Key present in `validate` input is preserved as-is. If it collides with another Paper in the library, append `a`/`b`/`c`/... to the **new** entry and return the updated BibTeX and key to the caller.
+- `search`, `validate`, and `list` are MCP **tools**. Only `read` is an MCP **resource**.
+
+### 3. MCP Tools
+
+Every tool returns MCP `content` (JSON text) and, when supported by the SDK version, `structuredContent`. Declare strict input and output schemas.
+
+#### `search`
+
+Search arXiv and OpenAlex, merge/deduplicate results, and insert or update papers in the library. **Never downloads full text.**
+
+```ts
+{
+  id?: string;               // DOI or arXiv ID; exact identifier lookup when provided
+  query?: string;            // Free-text keywords
+  title?: string;            // Title words
+  author?: string;           // Author name
+  arxiv_category?: string;   // Example: cs.CL; applies to arXiv only
+  openalex_field?: string;   // OpenAlex field ID or name; applies to OpenAlex only
+  year_from?: number;        // Inclusive
+  year_to?: number;          // Inclusive
+  sources?: ("arxiv" | "openalex")[]; // Defaults to both sources
+  sort?: "relevance" | "date";        // Default relevance; date is newest first
+  limit?: number;            // Default 10, maximum 50
+  offset?: number;           // Default 0
+}
+```
+
+- At least one of `id`, `query`, `title`, or `author` must be provided.
+- **`sort=citations` is not supported** because arXiv has no citation counts and cross-source citation ranking is not comparable. The schema accepts only `relevance | date`.
+- By default, query both arXiv and OpenAlex. Merge the same paper by identifiers (DOI / arXiv ID / PMID). When no shared identifier exists, fall back to normalized title + first author + year.
+- Each result includes at least: canonical paper key, citation key, title, authors, year, venue, abstract, BibTeX, identifiers, and the four `paper://` URIs. `search` returns BibTeX and abstract.
+- arXiv results must be checked for a formally published record: use the **Semantic Scholar batch endpoint** to obtain the DOI/formal venue for all arXiv results, then use **OpenAlex batch lookup by DOI** to fetch authoritative metadata. When a published record exists, use the published BibTeX and merge it into the same Paper; otherwise keep the arXiv BibTeX. Do not run the full five-source `validate` flow for every result.
+- If one source fails, return partial results from the other source along with a warning instead of failing the whole call.
+
+#### `validate`
+
+Validate one or more BibTeX entries, correct/complete them, and persist matched entries.
+
+```ts
+// Input
+{ bibtex: string | string[] } // A single string may contain multiple entries; each array item may contain one or more.
+
+// Output
+{
+  results: Array<{
+    index: number;
+    inputKey?: string;      // Citation key from the input
+    valid: boolean;
+    bibtex?: string;        // On success: corrected and completed BibTeX including the final key
+    warning?: string;       // On failure: fixed English warning
+  }>
+}
+```
+
+- A single unmatched entry is marked `valid: false` with the warning and does not fail the whole tool call. If the BibTeX syntax cannot be parsed at all, return a tool error.
+- **Fixed warning text** when no matching source is found:
+
+  `WARNING: No matching publication found; this BibTeX entry could not be verified.`
+
+- Match anchors (any one is sufficient):
+  1. **Direct identifier hit**: the input DOI or arXiv ID matches any trusted source. `10.48550/arXiv.*` is treated as an arXiv ID. This path does not require title, author, or year to match first.
+  2. **Normalized title + first author + year within ±1**:
+     - Title: strip LaTeX/HTML markup, punctuation, case, and diacritics, then tokenize. Token-sequence similarity must satisfy `1 - tokenEditDistance / max(tokenCountA, tokenCountB) >= 0.9`, allowing minor spelling differences.
+     - First author: normalized family names must be equal. When both names include a given name, their first initials must match; when only one includes a given name, compare family names only.
+     - Year: the input year and source year may differ by at most 1. Without an input year, only a direct identifier hit can validate.
+- Validation sources: OpenAlex, Crossref, PubMed, Semantic Scholar, and arXiv. All five sources participate.
+- **Authority order**: formally published versions beat preprints. Among published records, trust **OpenAlex > Crossref > PubMed > Semantic Scholar > arXiv**. Missing fields in a higher-priority source are filled from lower-priority sources. An arXiv record with a DOI-bearing published version must always use the published record.
+- On a match, **rewrite all bibliographic fields from the source** (title, authors, year, venue, volume/issue/pages, DOI, URL, entry type, etc.). Only the custom citation key is preserved per the collision rule above. Never write unmatched entries to the database.
+- Validated entries share the same Paper and identifier tables as `search`: deduplicate, merge identifiers, and update the existing record with the canonical validated information.
+- Never embed the abstract in the BibTeX string. Store it separately in the database and return it in tool results.
+
+#### `list`
+
+- Input: `{ limit?: number; offset?: number }`. `limit` defaults to 20 and is capped at 50; `offset` defaults to 0.
+- Each item in `items` contains **only `{ bibtex, abstract }`**. It must not return full text, PDF links, resource URIs, or other fields.
+- Returns all cached papers in the library, ordered by `updated_at` descending, with pagination metadata (`limit`, `offset`).
+
+### 4. MCP Resources and Reading
+
+- **Only `read` is exposed as an MCP resource capability.** Implement `resources/read` for `paper://{identifier}/{level}`, where `level` is one of `abs`, `fulltext`, `bibtex`, or `pdf`. Do not expose `resources/list` or `resources/templates/list`; listing is handled by the `list` tool. Search results provide ready-to-use `paper://` URIs, and clients can also construct URIs directly from a citation key in BibTeX.
+- The read handler must accept raw DOI slashes (for example `paper://10.1038/nature14539/abs`) as well as percent-encoded identifiers.
+- `resources/read` returns `contents` in these forms:
+  - `abs`: **plain text**, the paper abstract (`text/plain`).
+  - `bibtex`: **plain text**, the complete BibTeX entry (`text/plain`).
+  - `fulltext`: **plain-text Markdown** (`text/markdown`).
+  - `pdf`: **JSON string** (`application/json`), for example `{"status":"ready","url":"https://<host>/file/<identifier>"}`. When unavailable, return `{"status":"scanned|unavailable|failed|too_large|timeout","message":"..."}`.
+- `abs` and `bibtex` read strictly from the database and never trigger downloads. If the identifier is not in the library, return a not-found error. Identifiers may be a DOI, arXiv ID, `bibtex:<hash>`, or citation key.
+- If a citation key resolves to multiple Papers (only possible from legacy or inconsistent data), return an ambiguity error listing candidate identifiers.
+- `fulltext` and `pdf` both trigger the same full-text acquisition and conversion pipeline and share its cache:
+  - Even when a DOI or published record exists, first try to find an arXiv preprint for the paper (via an existing alias or an arXiv lookup by DOI/title). Prefer the arXiv **HTML** version for Markdown conversion while also downloading the PDF. If arXiv HTML does not exist or fails, fall back to PDF-to-Markdown conversion.
+  - Without an arXiv PDF, use the open-access PDF URL provided by OpenAlex.
+  - Without an OA PDF, fetch the PDF from `https://sci-net.xyz/{doi}`: parse the PDF link inside `<div class="pdf">` (the site currently uses `iframe[src]`; also accept `a[href]`), resolve relative URLs, and verify the PDF magic bytes.
+  - sci-net is the last-resort fallback and is **enabled by default**. Provide the `SCINET_ENABLED` runtime variable (default `"true"`; set to `"false"` to disable it).
+  - PDF conversion uses `@firecrawl/pdf-inspector-wasm` inside a SQLite-backed Durable Object. Do not replace it with Workers AI.
+  - Limit each PDF to **50 MB** and a total processing budget of **25 seconds** for network plus conversion (the DO hard CPU limit is 30 seconds). On excess, record the status and return a clear message.
+  - **Scanned PDF** (`pdfType` is `Scanned` or `ImageBased`, or `pagesNeedingOcr` is non-empty): do not convert to Markdown and do not store the PDF in R2. Record status `scanned` in D1 and return a hint message for `fulltext`/`pdf` requests (`fulltext` returns a text hint; `pdf` returns JSON with `status: "scanned"`).
+  - Text-based PDF: store the PDF in R2 (binding `PDF_BUCKET`) and write the R2 key, source URL, and status to D1. Store Markdown (from arXiv HTML when available, otherwise PDF conversion) in the D1 full-text column and mark status `ready`. `/file/{identifier}` serves this PDF.
+  - Transient failures (network, timeout, conversion errors) may be retried on the next read. `scanned` is terminal and must not be downloaded or converted again.
+
+### 5. Durable Object Architecture
+
+- One DO instance per Paper: `env.PAPER_PROCESSOR.idFromName(canonicalKey)`, class `PaperProcessor`, migrated with `new_sqlite_classes` (the Free plan supports only the SQLite backend).
+- The DO handles only the full-text pipeline: locating sources, downloading, size checks, scanned-PDF detection, WASM PDF conversion, HTML-to-Markdown conversion, R2 writes, and D1 status/full-text updates. Concurrent `fulltext`/`pdf` requests for the same Paper are serialized by the DO to avoid duplicate downloads and conversions.
+- The Worker handles authentication, the MCP protocol, `search` / `validate` / `list` / `abs` / `bibtex`, and the `/file` and `/health` routes. If `search`/`validate` CPU usage approaches the Free 10 ms limit in practice, optimize parsing and batching first without changing the external contract.
+
+### 6. BibTeX Assembly Rules
+
+- Encoding is UTF-8. Preserve Unicode in author names and titles (for example `é`, CJK characters). Escape LaTeX special characters `& % # _` in text fields as `\&`, `\%`, `\#`, and `\_`. Output `doi`, `url`, and `eprint` verbatim without escaping.
+- Preserve **all** authors and format the author field as `Last, First and Last, First` (family name first, comma, given name, joined by ` and `). **Never use `et al.`** When a source has no given name, output only the family name for that author.
+- Normalize page ranges to `--` (double hyphen).
+- Title capitalization protection: first escape LaTeX special characters, then apply the following function to the title. It matches the user-provided implementation and is idempotent; tokens already inside braces are left untouched:
+
+```ts
+/**
+ * Braces title tokens whose casing is "irregular" — anything carrying an
+ * uppercase letter that is not a plain Capitalized word (`Xxxx`): MIMO, 6G,
+ * IoT, mmWave, GHz, QEdgeChainDB. BibTeX styles lowercase unbraced title
+ * words, which would destroy these. Tokens already inside braces are left
+ * untouched, so the function is idempotent.
+ */
+export function protectAcronyms(title: string): string {
+  const chunks = title.match(/[A-Za-z0-9]+|[^A-Za-z0-9]+/g) ?? [];
+
+  let depth = 0;
+  let out = "";
+  for (const chunk of chunks) {
+    if (/^[A-Za-z0-9]+$/.test(chunk)) {
+      if (depth === 0 && /[A-Z]/.test(chunk) && !/^[A-Z][a-z]*$/.test(chunk)) {
+        out += `{${chunk}}`;
+        continue;
+      }
+      out += chunk;
+      continue;
+    }
+    for (const ch of chunk) {
+      if (ch === "{") depth++;
+      else if (ch === "}") depth = Math.max(0, depth - 1);
+    }
+    out += chunk;
+  }
+  return out;
+}
+```
+
+- Map entry types by publication type:
+  - Journal article → `@article`: author, title, journal, year, volume, number, pages, publisher, doi, url, issn.
+  - Conference paper → `@inproceedings`: author, title, booktitle, year, pages, publisher, doi, url.
+  - Book chapter → `@incollection`: author, title, booktitle, year, pages, publisher, doi, url, isbn.
+  - Book → `@book`: author/editor, title, year, publisher, edition, series, doi, url, isbn.
+  - Thesis → `@phdthesis` / `@mastersthesis`: author, title, school, year, url.
+  - Report → `@techreport`: author, title, institution, year, number, url.
+  - Preprint or unknown type without a formal venue → `@misc`: author, title, year, eprint, archivePrefix, primaryClass, doi (if any), url. arXiv entries must include at least `eprint`, `archivePrefix = {arXiv}`, `primaryClass`, and `url = {https://arxiv.org/abs/<id>}`.
+- Emit only fields with values, in a stable field order. Do not apply title-case protection to journal or conference names. Use `https://doi.org/<doi>` or the source landing page URL for `url`.
+- Never include the abstract or keywords in the BibTeX string; return them separately in the database and tool results.
+
+### 7. Data Sources and External APIs
+
+- `search` uses the arXiv API and OpenAlex API. `validate` uses OpenAlex, Crossref, PubMed E-utilities, Semantic Scholar Graph API, and the arXiv API.
+- Use `OPENALEX_API_KEY` for OpenAlex. Use `UNPAYWALL_EMAIL` as the polite-pool contact email for Crossref, PubMed, and Unpaywall. Semantic Scholar works without a key by default; if `SEMANTIC_SCHOLAR_API_KEY` is provided later, use it automatically.
+- Reconstruct OpenAlex abstracts from `abstract_inverted_index`; parse PubMed abstracts from EFetch. Set timeouts on all external requests, handle 429/5xx responses, and degrade gracefully.
+- Published-record check for arXiv search results: call the Semantic Scholar batch endpoint once for all arXiv results, extract DOIs/formal venues, then batch-fetch authoritative metadata from OpenAlex by DOI. Merge and persist the results.
+- `openalex_field` accepts a field ID or display name. Resolve display names to IDs through the OpenAlex fields endpoint and filter by `primary_topic.field.id`. Map `arxiv_category` directly to an arXiv `cat:` condition.
+- External API data is metadata input only. Before writing to the database, every record must pass through the unified Paper normalization, identifier merging, and BibTeX assembly pipeline.
+
+### 8. Storage Model (D1 + R2)
+
+- `papers`: at least `canonical_key` (PK), `citation_key` (indexed, preferably unique), `title`, `authors_json`, `year`, `venue`, `abstract`, `bibtex`, `fulltext_md`, `fulltext_source` (`arxiv_html|pdf|none`), `fulltext_status` (`none|processing|ready|scanned|unavailable|failed|too_large|timeout`), `fulltext_error`, `pdf_r2_key`, `pdf_source_url`, `pdf_url` (public `/file/...` path or basis for generating it), `metadata_json` (source metadata and citation counts if any), `created_at`, and `updated_at`.
+- `paper_identifiers`: `paper_key` foreign key, `type` (`doi|arxiv|pmid|openalex|semantic_scholar|...`), `value`, and `normalized_value`, unique on `(type, normalized_value)`. Identifier resolution checks this table first, then falls back to citation keys.
+- When merging a DOI/published version with an arXiv preprint: use the higher-priority identifier (DOI) as the canonical key and point the old canonical key and all other identifiers at the new Paper. Existing alias `paper://` URIs must still resolve to the same record.
+- R2 stores only PDFs that passed scanned-PDF detection. Use stable, safe object keys such as `pdfs/<sha256(canonical_key)>.pdf`; never use a raw DOI as an object key.
+
+### 9. Suggested Code Structure
+
+- `src/index.ts`: Worker entry point for authentication, routing (`/mcp`, `/file/*`, `/health`), the MCP handler, and DO forwarding.
+- `src/mcp/`: register the `search`, `validate`, and `list` tools plus the `paper://` resource read handler.
+- `src/domain/`: Paper normalization, identifiers and canonical keys, BibTeX parsing/assembly, citation keys, title protection, author normalization, and match similarity.
+- `src/sources/`: `arxiv.ts`, `openalex.ts`, `crossref.ts`, `pubmed.ts`, `semantic-scholar.ts`, and `scinet.ts`.
+- `src/services/`: persistence/merging, the validate flow, search merging, and the arXiv published-record check.
+- `src/durable-objects/paper-processor.ts`: full-text pipeline and `@firecrawl/pdf-inspector-wasm` initialization/conversion.
+- `migrations/`: D1 SQL. `test/`: unit tests and Wrangler integration tests.
+- Suggested Wrangler bindings: `DB` (D1), `PDF_BUCKET` (R2), and `PAPER_PROCESSOR` (Durable Object). Runtime variables: `MCP_AUTH_TOKEN`, `OPENALEX_API_KEY`, `UNPAYWALL_EMAIL`, `SCINET_ENABLED`, and optional `SEMANTIC_SCHOLAR_API_KEY`. Do not configure a Workers AI binding.
+
+### 10. Local Testing and Deployment
+
+- Local flow: `pnpm install` → local D1 migrations → `wrangler dev`. Verify with an MCP client (SDK Client + Streamable HTTP transport): `tools/list`, `tools/call` for `search` / `validate` / `list`, `resources/read`, plus `/file` and `/health`.
+- Prefer mocked external APIs for deterministic tests. Also provide an optional live smoke test that reads secrets from `.cloudflare-env` to verify real data sources; never hardcode secrets. Cover identifier merging, citation-key collisions, title protection, BibTeX escaping, multi-entry validate and the fixed warning, scanned PDFs never reaching R2, arXiv HTML preference and PDF fallback, sci-net fallback, and the 50 MB / 25 s limits.
+- Deployment (**only after an explicit user instruction**): create/confirm D1 and R2 (the Free plan requires R2's free tier to be enabled on the account), apply D1 migrations, store secrets with `wrangler secret put`, set runtime variables and the DO migration, confirm `compatibility_date` and flags, then run `wrangler deploy` and an online smoke test.
+- Still to confirm at deployment time: Cloudflare account ID, D1 database ID, R2 bucket name, and public base URL (`workers.dev` or a custom domain). These do not block local development.
+
+## Recorded Rationale
+
+- **Why a DO instead of Workers AI**: on the Free plan, a regular Worker's 10 ms CPU limit cannot reliably run WASM PDF parsing (measured on a 15-page text PDF: about 135 ms to classify and 286 ms to convert). SQLite-backed DOs are available on the Free plan with 30 s CPU by default, preserving the original `@firecrawl/pdf-inspector-wasm` approach.
+- **Why one Paper plus an alias table**: the arXiv preprint and formally published DOI of the same work must occupy one record; otherwise search/list/validate would produce duplicates and split the full-text cache.
+- **Why `/file` is public and read-only**: MCP clients cannot reliably attach a Bearer header when opening a download link. It exposes only cached PDFs and no R2 or internal details.
+- **Why validate prefers OpenAlex and published versions**: OpenAlex has broad coverage and an API key is configured; Crossref/PubMed fill gaps in published records, arXiv only supplements preprints, and published versions always take precedence per the user's requirement.
