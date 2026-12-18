@@ -171,8 +171,8 @@ describe("paper repository", () => {
       month: 12,
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
-      number: "TS 38.300 V19.5.0",
-      url: "https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip",
+      number: "38.300",
+      url: "https://www.3gpp.org/dynareport/38.300.htm",
       threeGpp: { type: "TS", number: "38.300", version: "19.5.0", release: 19 },
       source: "3gpp",
       isPreprint: false,
@@ -183,8 +183,10 @@ describe("paper repository", () => {
     expect(saved.bibtex).toContain("@techreport{3gpp38300v19_5_0,");
     expect(saved.bibtex).toContain("author = {{3GPP}}");
     expect(saved.bibtex).toContain("month = dec");
-    expect(saved.bibtex).toContain("number = {TS 38.300 V19.5.0}");
-    expect(saved.bibtex).toContain("url = {https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip}");
+    expect(saved.bibtex).toContain("type = {TS}");
+    expect(saved.bibtex).toContain("number = {38.300}");
+    expect(saved.bibtex).toContain("revision = {19.5.0}");
+    expect(saved.bibtex).toContain("url = {https://www.3gpp.org/dynareport/38.300.htm}");
 
     for (const identifier of [
       "3gpp:38.300@19.5.0",
@@ -202,14 +204,93 @@ describe("paper repository", () => {
       title: "NR; NR and NG-RAN Overall Description; Stage-2 (Release 18)",
       year: 2026,
       month: 9,
-      number: "TS 38.300 V18.12.0",
-      url: "https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-ic0.zip",
+      number: "38.300",
+      url: "https://www.3gpp.org/dynareport/38.300.htm",
       threeGpp: { type: "TS", number: "38.300", version: "18.12.0", release: 18 },
     });
     expect(otherVersion.canonicalKey).toBe("3gpp:38.300@18.12.0");
     expect(otherVersion.citationKey).toBe("3gpp38300v18_12_0");
     const rows = await listPapers(db, 10, 0);
     expect(rows).toHaveLength(2);
+  });
+
+  it("upgrades legacy 3GPP rows to dynareport URLs and split BibTeX fields", async () => {
+    sqlite.close();
+    sqlite = new SqliteD1();
+    sqlite.applyMigrations(["0001_init.sql", "0002_3gpp.sql"]);
+    db = asD1(sqlite);
+    const legacyMetadata = {
+      title: "Integrated Sensing and Communication; Stage 1 (Release 19)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2024,
+      month: 3,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TS 22.137 V19.1.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+      threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
+      source: "3gpp",
+      isPreprint: false,
+      abstract: "",
+    };
+    const legacyBibtex = [
+      "@techreport{3gpp22137v19_1_0,",
+      "  author = {{3GPP}},",
+      "  title = {Integrated Sensing and Communication; Stage 1 (Release 19)},",
+      "  year = {2024},",
+      "  month = mar,",
+      "  institution = {3rd Generation Partnership Project},",
+      "  number = {TS 22.137 V19.1.0},",
+      "  url = {https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip}",
+      "}",
+    ].join("\n");
+    sqlite.sqlite
+      .prepare(
+        `INSERT INTO papers (
+          canonical_key, citation_key, title, authors_json, year, venue, abstract, bibtex, entry_type,
+          doi, arxiv_id, pmid, openalex_id, semantic_scholar_id, fulltext_md, fulltext_r2_key,
+          fulltext_source, fulltext_status, fulltext_error, pdf_r2_key, pdf_source_url, pdf_url,
+          metadata_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "3gpp:22.137@19.1.0",
+        "3gpp22137v19_1_0",
+        legacyMetadata.title,
+        JSON.stringify(legacyMetadata.authors),
+        2024,
+        "3rd Generation Partnership Project",
+        "",
+        legacyBibtex,
+        "techreport",
+        null,
+        null,
+        null,
+        null,
+        null,
+        "",
+        null,
+        "none",
+        "none",
+        null,
+        null,
+        null,
+        null,
+        JSON.stringify(legacyMetadata),
+        "2026-12-18T00:00:00.000Z",
+        "2026-12-18T00:00:00.000Z",
+      );
+    sqlite.applyMigrations(["0003_3gpp_bibtex_fields.sql"]);
+    const row = (await resolvePaper(db, "3gpp:22.137@19.1.0")).paper!;
+    expect(row.bibtex).toContain("type = {TS},");
+    expect(row.bibtex).toContain("number = {22.137},");
+    expect(row.bibtex).toContain("revision = {19.1.0},");
+    expect(row.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22.137.htm}");
+    expect(row.bibtex).not.toContain("22137-j10.zip");
+    const metadata = JSON.parse(row.metadata_json);
+    expect(metadata.number).toBe("22.137");
+    expect(metadata.url).toBe("https://www.3gpp.org/dynareport/22.137.htm");
+    expect(metadata.threeGpp).toEqual({ type: "TS", number: "22.137", version: "19.1.0", release: 19 });
   });
 
   it("updates cached scope/abstract and preserves it across later saves", async () => {
@@ -220,8 +301,8 @@ describe("paper repository", () => {
       month: 3,
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
-      number: "TS 22.137 V19.1.0",
-      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+      number: "22.137",
+      url: "https://www.3gpp.org/dynareport/22.137.htm",
       threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
       source: "3gpp",
       isPreprint: false,

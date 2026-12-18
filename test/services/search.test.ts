@@ -84,8 +84,8 @@ const threeGppRecord: PaperMetadata = {
   month: 3,
   entryType: "techreport",
   institution: "3rd Generation Partnership Project",
-  number: "TS 22.137 V19.1.0",
-  url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+  number: "22.137",
+  url: "https://www.3gpp.org/dynareport/22.137.htm",
   threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
   source: "3gpp",
   isPreprint: false,
@@ -216,7 +216,11 @@ describe("searchPapers", () => {
     expect(result.bibtex).toContain("@techreport{3gpp22137v19_1_0,");
     expect(result.bibtex).toContain("month = mar");
     expect(result.bibtex).toContain("author = {{3GPP}}");
-    expect(result.identifiers.threeGpp).toEqual({ type: "TS", number: "22.137", version: "19.1.0", release: 19 });
+    expect(result.bibtex).toContain("type = {TS}");
+    expect(result.bibtex).toContain("number = {22.137}");
+    expect(result.bibtex).toContain("revision = {19.1.0}");
+    expect(result.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22.137.htm}");
+    expect(result.identifiers.threeGpp).toEqual({ type: "TS", number: "22.137", revision: "19.1.0", release: 19 });
     expect(result.uris.abs).toBe("paper://3gpp:22.137@19.1.0/abs");
     expect(result.uris.pdf).toBe("paper://3gpp:22.137@19.1.0/pdf");
     const rows = await listPapers(db, 10, 0);

@@ -75,12 +75,14 @@ export class SqliteD1 {
     return { count: 1, duration: 0 };
   }
 
-  applyMigrations(): void {
+  applyMigrations(files?: string[]): void {
     const dir = new URL("../../migrations/", import.meta.url);
-    const files = readdirSync(dir)
-      .filter((name) => name.endsWith(".sql"))
-      .sort();
-    for (const file of files) {
+    const selected =
+      files ??
+      readdirSync(dir)
+        .filter((name) => name.endsWith(".sql"))
+        .sort();
+    for (const file of selected) {
       this.sqlite.exec(readFileSync(new URL(file, dir), "utf8"));
     }
   }

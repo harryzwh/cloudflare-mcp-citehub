@@ -61,8 +61,8 @@ describe("lookupThreeGpp", () => {
       month: 3,
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
-      number: "TS 22.137 V19.1.0",
-      url: zipUrl,
+      number: "22.137",
+      url: "https://www.3gpp.org/dynareport/22.137.htm",
       source: "3gpp",
       isPreprint: false,
       threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
@@ -101,8 +101,8 @@ describe("lookupThreeGpp", () => {
     const records = await lookupThreeGpp({ specNumber: "38.300" }, env, { fetchImpl });
     expect(records).toHaveLength(1);
     expect(records[0]!.threeGpp).toEqual({ type: "TS", number: "38.300", version: "19.5.0", release: 19 });
-    expect(records[0]!.number).toBe("TS 38.300 V19.5.0");
-    expect(records[0]!.url).toBe(zipUrl);
+    expect(records[0]!.number).toBe("38.300");
+    expect(records[0]!.url).toBe("https://www.3gpp.org/dynareport/38.300.htm");
     expect(calls.some((call) => call.url.endsWith("38300-j40.zip"))).toBe(false);
   });
 
@@ -123,7 +123,8 @@ describe("lookupThreeGpp", () => {
     });
     const records = await lookupThreeGpp({ specNumber: "38.843", version: "18.0.0" }, env, { fetchImpl });
     expect(records).toHaveLength(1);
-    expect(records[0]!.number).toBe("TS 38.843 V18.0.0");
+    expect(records[0]!.number).toBe("38.843");
+    expect(records[0]!.url).toBe("https://www.3gpp.org/dynareport/38.843.htm");
     expect(records[0]!.alternativeTitles).toBeUndefined();
   });
 });

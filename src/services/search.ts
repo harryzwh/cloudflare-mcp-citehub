@@ -2,7 +2,7 @@ import { savePaper, type SavedPaper } from "../db/repository";
 import { buildPaperUri, normalizeArxivId, normalizeDoi, normalizePmid } from "../domain/identifiers";
 import { mergeAuthoritative } from "../domain/merge";
 import { normalizeNameToken, normalizeTitleForMatch } from "../domain/text";
-import { parseThreeGppSpecReference, type ParsedThreeGppRef, type ThreeGppSpecInfo } from "../domain/threegpp";
+import { parseThreeGppSpecReference, type ParsedThreeGppRef } from "../domain/threegpp";
 import type { Author, PaperMetadata } from "../domain/types";
 import { errorMessage } from "../sources/http";
 import type { DataSources } from "../sources/types";
@@ -39,7 +39,12 @@ export interface PaperSummary {
     pmid?: string;
     openalexId?: string;
     semanticScholarId?: string;
-    threeGpp?: ThreeGppSpecInfo;
+    threeGpp?: {
+      type: "TS" | "TR";
+      number: string;
+      revision: string;
+      release: number;
+    };
   };
   uris: {
     abs: string;
@@ -77,7 +82,14 @@ export function buildPaperSummary(saved: SavedPaper): PaperSummary {
   if (metadata.pmid) identifiers.pmid = normalizePmid(metadata.pmid) ?? metadata.pmid;
   if (metadata.openalexId) identifiers.openalexId = metadata.openalexId.replace(/^https?:\/\/openalex\.org\//i, "");
   if (metadata.semanticScholarId) identifiers.semanticScholarId = metadata.semanticScholarId;
-  if (metadata.threeGpp) identifiers.threeGpp = metadata.threeGpp;
+  if (metadata.threeGpp) {
+    identifiers.threeGpp = {
+      type: metadata.threeGpp.type,
+      number: metadata.threeGpp.number,
+      revision: metadata.threeGpp.version,
+      release: metadata.threeGpp.release,
+    };
+  }
 
   const venue = venueOf(metadata);
   return {

@@ -138,8 +138,7 @@ export function threeGppArchiveZipUrl(number: string, version: ThreeGppVersion |
 }
 
 export function threeGppDynaReportUrl(number: string): string {
-  const digits = threeGppSpecFileStem(number).replace(/-/g, "");
-  return `https://www.3gpp.org/DynaReport/${digits}.htm`;
+  return `https://www.3gpp.org/dynareport/${normalizeThreeGppSpecNumber(number)}.htm`;
 }
 
 /**
@@ -158,6 +157,11 @@ export function parseThreeGppSpecReference(input: string): ParsedThreeGppRef | u
       return { number: parsedFile.number, version: parsedFile.version };
     }
     return undefined;
+  }
+
+  const dynaReportUrl = /3gpp\.org\/(?:dynareport|DynaReport)\/(\d{2}\.\d{3}(?:-\d{1,2}(?:-\d{1,2})?)?)\.htm/i.exec(raw);
+  if (dynaReportUrl) {
+    return { number: normalizeThreeGppSpecNumber(dynaReportUrl[1]!) };
   }
 
   const canonical = /^(?:3gpp:\s*)?(\d{2}\.\d{3}(?:-\d{1,2}(?:-\d{1,2})?)?)@\s*[Vv]?(\d{1,2}\.\d{1,2}\.\d{1,2})$/i.exec(raw);

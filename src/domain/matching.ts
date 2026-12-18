@@ -2,8 +2,10 @@ import { parseBibtexAuthors } from "./authors";
 import { canonicalArxivFromDoi, normalizeArxivId, normalizeDoi, normalizePmid } from "./identifiers";
 import { firstAuthorMatches, normalizeTitleForMatch, tokenSimilarity } from "./text";
 import {
+  formatThreeGppVersion,
   normalizeThreeGppSpecNumber,
   parseThreeGppSpecReference,
+  parseThreeGppVersion,
   stripThreeGppReleaseSuffix,
   type ParsedThreeGppRef,
 } from "./threegpp";
@@ -70,6 +72,22 @@ export function extractBibEntryQuery(entry: ParsedBibEntry): BibEntryQuery {
       threeGpp = parsed;
       break;
     }
+  }
+  if (threeGpp) {
+    const rawType = fields.type?.trim().toUpperCase();
+    const type = rawType === "TS" || rawType === "TR" ? rawType : threeGpp.type;
+    let version = threeGpp.version;
+    if (!version) {
+      const revisionRaw = fields.revision?.trim() ?? fields.version?.trim();
+      const parsedVersion = revisionRaw ? parseThreeGppVersion(revisionRaw) : undefined;
+      if (parsedVersion) version = formatThreeGppVersion(parsedVersion);
+    }
+    threeGpp = {
+      ...(type ? { type } : {}),
+      number: threeGpp.number,
+      ...(version ? { version } : {}),
+      ...(threeGpp.release !== undefined ? { release: threeGpp.release } : {}),
+    };
   }
 
   const title = fields.title?.trim() || undefined;

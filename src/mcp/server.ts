@@ -35,7 +35,7 @@ const paperSummarySchema = z.object({
       .object({
         type: z.enum(["TS", "TR"]),
         number: z.string(),
-        version: z.string(),
+        revision: z.string(),
         release: z.number(),
       })
       .optional(),

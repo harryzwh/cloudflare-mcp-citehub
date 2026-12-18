@@ -303,8 +303,8 @@ describe("FulltextPipeline", () => {
       month: 12,
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
-      number: "TS 38.300 V19.5.0",
-      url: "https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip",
+      number: "38.300",
+      url: "https://www.3gpp.org/dynareport/38.300.htm",
       threeGpp: { type: "TS", number: "38.300", version: "19.5.0", release: 19 },
       source: "3gpp",
       isPreprint: false,
@@ -314,7 +314,7 @@ describe("FulltextPipeline", () => {
     const fixture = makeThreeGppZip();
     const bucket = new FakeBucket();
     const processor = makeProcessor();
-    const zipUrl = threeGppPaper.url!;
+    const zipUrl = "https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip";
     const { fetchImpl, calls } = routeFetch({
       [zipUrl]: () =>
         new Response(fixture.zipBytes.slice().buffer, {
@@ -374,8 +374,8 @@ describe("FulltextPipeline", () => {
       month: 3,
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
-      number: "TS 22.137 V19.1.0",
-      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+      number: "22.137",
+      url: "https://www.3gpp.org/dynareport/22.137.htm",
       threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
       source: "3gpp",
       isPreprint: false,
@@ -383,7 +383,8 @@ describe("FulltextPipeline", () => {
     const fixture = makeThreeGppZip({ number: "22.137", version: "19.1.0", date: "2024-03" });
     const bucket = new FakeBucket();
     const { fetchImpl } = routeFetch({
-      [saved.metadata.url!]: () => new Response(fixture.zipBytes.slice().buffer, { status: 200 }),
+      "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip": () =>
+        new Response(fixture.zipBytes.slice().buffer, { status: 200 }),
     });
     const result = await pipeline(bucket, makeProcessor(), fetchImpl, { maxPdfBytes: 10 }).run(saved.canonicalKey);
     expect(result.status).toBe("too_large");

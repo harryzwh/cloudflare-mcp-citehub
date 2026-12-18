@@ -191,10 +191,9 @@ function buildThreeGppMetadata(input: {
   year: number;
   month: number;
   release: number;
-  url: string;
   alternativeTitles?: string[];
 }): PaperMetadata {
-  const { type, number, version, title, year, month, release, url } = input;
+  const { type, number, version, title, year, month, release } = input;
   return {
     title,
     authors: [{ family: "3GPP", corporate: true }],
@@ -202,8 +201,8 @@ function buildThreeGppMetadata(input: {
     month,
     entryType: "techreport",
     institution: "3rd Generation Partnership Project",
-    number: `${type} ${number} V${version}`,
-    url,
+    number,
+    url: threeGppDynaReportUrl(number),
     threeGpp: { type, number, version, release },
     source: "3gpp",
     isPreprint: false,
@@ -270,7 +269,6 @@ export async function lookupThreeGpp(
         year: cover.year,
         month: cover.month,
         release: cover.release,
-        url: zipUrl,
       }),
     ];
   }
@@ -312,7 +310,6 @@ export async function lookupThreeGpp(
       year: yearMonth.year,
       month: yearMonth.month,
       release,
-      url: zipUrl,
     }),
   ];
 }

@@ -9,7 +9,7 @@ CiteHub is an MCP literature service for Cloudflare Workers. It searches arXiv a
 - **Public file endpoint**: `GET /file/{identifier}` serves cached PDFs (or 3GPP Word `.docx` files) from R2 without authentication.
 - **Storage**: D1 for papers and identifier aliases, R2 for PDFs, 3GPP Word files, and large 3GPP Markdown, and one SQLite-backed Durable Object per Paper for full-text processing.
 - **Full-text pipeline**: arXiv HTML first, arXiv PDF fallback, then OpenAlex open-access PDF, then sci-net (enabled by default). Scanned PDFs are never converted or stored in R2. 3GPP TS/TR versions are converted directly from the archive DOCX with scope extraction; their `pdf` reading level serves the Word file.
-- **3GPP**: exact version lookup via `search.id` (for example `TS 38.300 V19.5.0`), 3GPP BibTeX validation by specification number + normalized title, and version-specific canonical keys. 3GPP requests never download the full document during `search`.
+- **3GPP**: exact version lookup via `search.id` (for example `TS 38.300 V19.5.0`), 3GPP BibTeX validation by specification number + normalized title, and version-specific canonical keys. 3GPP BibTeX entries use split `type`/`number`/`revision` fields and DynaReport URLs (`https://www.3gpp.org/dynareport/<spec number>.htm`). 3GPP requests never download the full document during `search`.
 - **MCP transport**: stateless Streamable HTTP with JSON responses, compatible with both 2025-era and 2026-era MCP clients.
 
 Read `AGENTS.md` for the full behavioural contract and `GLOSSARY.md` for domain terminology.
@@ -44,7 +44,7 @@ Manual MCP calls need `Authorization: Bearer <MCP_AUTH_TOKEN>`. `GET /health` is
 - `src/services/` — search, validate, read, and full-text pipeline orchestration.
 - `src/db/repository.ts` — D1 persistence with identifier alias merging and citation-key collision handling.
 - `src/durable-objects/paper-processor.ts` — per-Paper Durable Object running `@firecrawl/pdf-inspector-wasm`.
-- `migrations/0001_init.sql`, `migrations/0002_3gpp.sql` — D1 schema and 3GPP R2 Markdown pointer column.
+- `migrations/0001_init.sql`, `migrations/0002_3gpp.sql`, `migrations/0003_3gpp_bibtex_fields.sql` — D1 schema, 3GPP R2 Markdown pointer column, and legacy 3GPP BibTeX/URL upgrade.
 - `test/` — unit and service tests using Vitest, including a Node SQLite adapter for repository tests.
 - `scripts/smoke.mjs` — live MCP smoke test against a running local worker.
 

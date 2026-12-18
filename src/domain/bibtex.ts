@@ -1,5 +1,6 @@
 import { formatAuthors } from "./authors";
 import { escapeLatexText, protectAcronyms } from "./text";
+import { threeGppDynaReportUrl } from "./threegpp";
 import type { PaperMetadata, ParsedBibEntry } from "./types";
 
 /** Normalizes page ranges to BibTeX's double hyphen. */
@@ -71,7 +72,13 @@ export function buildBibtex(record: PaperMetadata, citationKey: string): string 
   if (isThesis) fields.push(textField("school", record.school ?? record.publisher));
   if (isReport) {
     fields.push(textField("institution", record.institution ?? record.publisher ?? record.school));
-    fields.push(textField("number", record.number));
+    if (record.threeGpp) {
+      fields.push(rawField("type", record.threeGpp.type));
+      fields.push(rawField("number", record.threeGpp.number));
+      fields.push(rawField("revision", record.threeGpp.version));
+    } else {
+      fields.push(textField("number", record.number));
+    }
   }
 
   if (isMisc) {
@@ -84,6 +91,7 @@ export function buildBibtex(record: PaperMetadata, citationKey: string): string 
   if (isArticle) fields.push(rawField("issn", record.issn));
 
   let url = record.url?.trim();
+  if (!url && record.threeGpp) url = threeGppDynaReportUrl(record.threeGpp.number);
   if (!url && record.doi) url = `https://doi.org/${record.doi}`;
   if (!url && record.arxivId) url = `https://arxiv.org/abs/${record.arxivId}`;
   fields.push(rawField("url", url));

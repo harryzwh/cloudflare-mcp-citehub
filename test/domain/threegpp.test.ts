@@ -11,6 +11,7 @@ import {
   pickLatestThreeGppVersion,
   threeGppArchiveZipUrl,
   threeGppCitationKey,
+  threeGppDynaReportUrl,
   threeGppZipFilename,
   stripThreeGppReleaseSuffix,
 } from "../../src/domain/threegpp";
@@ -40,6 +41,9 @@ describe("3GPP specification references", () => {
     expect(
       parseThreeGppSpecReference("https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip"),
     ).toEqual({ number: "38.300", version: "19.5.0" });
+    expect(parseThreeGppSpecReference("https://www.3gpp.org/dynareport/23.137.htm")).toEqual({
+      number: "23.137",
+    });
   });
 
   it("does not treat DOIs or arXiv IDs as 3GPP references", () => {
@@ -72,6 +76,7 @@ describe("3GPP archive filenames", () => {
     expect(threeGppArchiveZipUrl("38.300", "19.5.0")).toBe(
       "https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip",
     );
+    expect(threeGppDynaReportUrl("23.137")).toBe("https://www.3gpp.org/dynareport/23.137.htm");
   });
 });
 
