@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { asD1, SqliteD1 } from "../helpers/sqlite-d1";
 import { fakeSources } from "../helpers/fake-sources";
 import { searchPapers } from "../../src/services/search";
-import { listPapers } from "../../src/db/repository";
+import { listPapers, savePaper, updateAbstract } from "../../src/db/repository";
 import type { PaperMetadata } from "../../src/domain/types";
 
 const openAlexA: PaperMetadata = {
@@ -75,6 +75,20 @@ const arxivD: PaperMetadata = {
   arxivId: "2401.00003",
   source: "arxiv",
   isPreprint: true,
+};
+
+const threeGppRecord: PaperMetadata = {
+  title: "Integrated Sensing and Communication; Stage 1 (Release 19)",
+  authors: [{ family: "3GPP", corporate: true }],
+  year: 2024,
+  month: 3,
+  entryType: "techreport",
+  institution: "3rd Generation Partnership Project",
+  number: "TS 22.137 V19.1.0",
+  url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+  threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
+  source: "3gpp",
+  isPreprint: false,
 };
 
 describe("searchPapers", () => {
@@ -171,6 +185,70 @@ describe("searchPapers", () => {
     const sources = fakeSources();
     await expect(searchPapers({}, { db, sources })).rejects.toThrow(/at least one/i);
     await expect(searchPapers({ id: "not-an-id" }, { db, sources })).rejects.toThrow(/DOI or arXiv/i);
+  });
+
+  it("looks up an exact 3GPP specification reference via the 3GPP source only", async () => {
+    const queries: unknown[] = [];
+    const sources = fakeSources({
+      searchOpenAlex: async () => {
+        throw new Error("OpenAlex should not be queried for a 3GPP reference");
+      },
+      searchArxiv: async () => {
+        throw new Error("arXiv should not be queried for a 3GPP reference");
+      },
+      lookupThreeGpp: async (query) => {
+        queries.push(query);
+        return [threeGppRecord];
+      },
+    });
+    const output = await searchPapers({ id: "TS 22.137 V19.1.0" }, { db, sources });
+    expect(queries).toEqual([{ specNumber: "22.137", version: "19.1.0", type: "TS" }]);
+    expect(output.warnings).toBeUndefined();
+    expect(output.results).toHaveLength(1);
+    const result = output.results[0]!;
+    expect(result.id).toBe("3gpp:22.137@19.1.0");
+    expect(result.citationKey).toBe("3gpp22137v19_1_0");
+    expect(result.title).toBe("Integrated Sensing and Communication; Stage 1 (Release 19)");
+    expect(result.authors).toEqual([{ family: "3GPP", corporate: true }]);
+    expect(result.year).toBe(2024);
+    expect(result.venue).toBe("3rd Generation Partnership Project");
+    expect(result.abstract).toBe("");
+    expect(result.bibtex).toContain("@techreport{3gpp22137v19_1_0,");
+    expect(result.bibtex).toContain("month = mar");
+    expect(result.bibtex).toContain("author = {{3GPP}}");
+    expect(result.identifiers.threeGpp).toEqual({ type: "TS", number: "22.137", version: "19.1.0", release: 19 });
+    expect(result.uris.abs).toBe("paper://3gpp:22.137@19.1.0/abs");
+    expect(result.uris.pdf).toBe("paper://3gpp:22.137@19.1.0/pdf");
+    const rows = await listPapers(db, 10, 0);
+    expect(rows[0]!.abstract).toBe("");
+  });
+
+  it("keeps 3GPP search abstract empty even when a scope is already cached in D1", async () => {
+    const saved = await savePaper(db, threeGppRecord);
+    await updateAbstract(db, saved.canonicalKey, "Cached scope text.");
+    const sources = fakeSources({ lookupThreeGpp: async () => [threeGppRecord] });
+    const output = await searchPapers({ id: "TS 22.137 V19.1.0" }, { db, sources });
+    expect(output.results[0]!.abstract).toBe("");
+    const rows = await listPapers(db, 10, 0);
+    expect(rows[0]!.abstract).toBe("Cached scope text.");
+  });
+
+  it("returns no 3GPP results and a warning for unsupported free-text 3GPP search", async () => {
+    const sources = fakeSources();
+    const output = await searchPapers({ query: "sensing", sources: ["3gpp"] }, { db, sources });
+    expect(output.results).toEqual([]);
+    expect(output.warnings?.join(" ")).toMatch(/exact specification/i);
+  });
+
+  it("returns a warning when the 3GPP lookup fails", async () => {
+    const sources = fakeSources({
+      lookupThreeGpp: async () => {
+        throw new Error("3GPP archive unavailable");
+      },
+    });
+    const output = await searchPapers({ id: "TR 22.837 V19.4.0" }, { db, sources });
+    expect(output.results).toEqual([]);
+    expect(output.warnings?.join(" ")).toMatch(/3GPP/i);
   });
 
   it("enforces the year range on final records, including enriched published versions", async () => {

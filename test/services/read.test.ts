@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asD1, SqliteD1 } from "../helpers/sqlite-d1";
-import { savePaper } from "../../src/db/repository";
+import { savePaper, updateAbstract } from "../../src/db/repository";
 import type { PaperMetadata } from "../../src/domain/types";
 import { readPaperResource, type FulltextProvider } from "../../src/services/read";
 import type { FulltextResult } from "../../src/services/fulltext";
@@ -92,6 +92,73 @@ describe("readPaperResource", () => {
       status: "scanned",
       message: "This PDF appears to be scanned or image-based; it was not converted to Markdown or stored in R2.",
     });
+  });
+
+  it("triggers the 3GPP pipeline on explicit abs read and returns the cached scope afterwards", async () => {
+    const spec: PaperMetadata = {
+      title: "Integrated Sensing and Communication; Stage 1 (Release 19)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2024,
+      month: 3,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TS 22.137 V19.1.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+      threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
+      source: "3gpp",
+      isPreprint: false,
+    };
+    const saved = await savePaper(db, spec);
+    const fulltext = provider({
+      status: "ready",
+      canonicalKey: saved.canonicalKey,
+      markdown: "# 1 Scope\n\nScope body.",
+      scope: "Scope body.",
+      pdfUrl: `/file/${encodeURIComponent(saved.canonicalKey)}`,
+    });
+    const abs = await readPaperResource(db, "TS 22.137 V19.1.0", "abs", "https://citehub.example.com", fulltext);
+    expect(abs.contents[0]).toEqual({
+      uri: `paper://${saved.canonicalKey}/abs`,
+      mimeType: "text/plain",
+      text: "Scope body.",
+    });
+    expect(fulltext.ensureFulltext).toHaveBeenCalledTimes(1);
+    expect(fulltext.ensureFulltext).toHaveBeenCalledWith(saved.canonicalKey);
+
+    await updateAbstract(db, saved.canonicalKey, "Scope body.");
+    const cached = await readPaperResource(db, saved.canonicalKey, "abs", "https://citehub.example.com", fulltext);
+    expect(cached.contents[0]!.text).toBe("Scope body.");
+    expect(fulltext.ensureFulltext).toHaveBeenCalledTimes(1);
+
+    const pdf = await readPaperResource(db, saved.canonicalKey, "pdf", "https://citehub.example.com", fulltext);
+    expect(JSON.parse(pdf.contents[0]!.text)).toEqual({
+      status: "ready",
+      url: `https://citehub.example.com/file/${encodeURIComponent(saved.canonicalKey)}`,
+    });
+  });
+
+  it("returns a hint when explicit 3GPP abs read fails to acquire full text", async () => {
+    const saved = await savePaper(db, {
+      title: "Study on 6G Use Cases and Service Requirements (Release 20)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2026,
+      month: 3,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TR 22.870 V20.0.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.870/22870-k00.zip",
+      threeGpp: { type: "TR", number: "22.870", version: "20.0.0", release: 20 },
+      source: "3gpp",
+      isPreprint: false,
+    });
+    const fulltext = provider({
+      status: "failed",
+      canonicalKey: saved.canonicalKey,
+      message: "Full-text processing failed; please try again later.",
+    });
+    const abs = await readPaperResource(db, saved.canonicalKey, "abs", "https://citehub.example.com", fulltext);
+    expect(abs.contents[0]!.mimeType).toBe("text/plain");
+    expect(abs.contents[0]!.text).toMatch(/failed/i);
   });
 
   it("resolves an arXiv alias to the canonical DOI URI", async () => {

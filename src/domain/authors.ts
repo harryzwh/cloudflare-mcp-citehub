@@ -61,7 +61,7 @@ function parseSingleAuthor(raw: string): Author | undefined {
         break;
       }
     }
-    if (wrapsWhole) return { family: stripNameBraces(name.slice(1, -1)) };
+    if (wrapsWhole) return { family: stripNameBraces(name.slice(1, -1)), corporate: true };
   }
 
   const commaParts = splitTopLevelCommas(name);
@@ -89,7 +89,10 @@ export function parseBibtexAuthors(input: string): Author[] {
 export function formatAuthors(authors: Author[]): string {
   return authors
     .filter((author) => author.family.trim().length > 0)
-    .map((author) => (author.given?.trim() ? `${author.family.trim()}, ${author.given.trim()}` : author.family.trim()))
+    .map((author) => {
+      if (author.corporate) return `{${author.family.trim()}}`;
+      return author.given?.trim() ? `${author.family.trim()}, ${author.given.trim()}` : author.family.trim();
+    })
     .join(" and ");
 }
 

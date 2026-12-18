@@ -5,6 +5,7 @@ import { resolvePaper, savePaper } from "../../src/db/repository";
 import type { PaperMetadata } from "../../src/domain/types";
 import { FulltextPipeline, type PdfProcessor } from "../../src/services/fulltext";
 import type { DataSources } from "../../src/sources/types";
+import { makeThreeGppZip } from "../helpers/zip-fixture";
 
 const arxivPaper: PaperMetadata = {
   title: "Attention Is All You Need",
@@ -292,6 +293,106 @@ describe("FulltextPipeline", () => {
     const timedOut = await pipeline(new FakeBucket(), makeProcessor(), hangingFetch, { sources, timeoutMs: 25 }).run(key2);
     expect(timedOut.status).toBe("timeout");
     expect((await resolvePaper(db, key2)).paper!.fulltext_status).toBe("timeout");
+  });
+
+  it("downloads a 3GPP archive, stores Word and Markdown in R2, caches scope, and serves cached results", async () => {
+    const threeGppPaper: PaperMetadata = {
+      title: "NR; NR and NG-RAN Overall Description; Stage-2 (Release 19)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2026,
+      month: 12,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TS 38.300 V19.5.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip",
+      threeGpp: { type: "TS", number: "38.300", version: "19.5.0", release: 19 },
+      source: "3gpp",
+      isPreprint: false,
+    };
+    const saved = await savePaper(db, threeGppPaper);
+    expect(saved.canonicalKey).toBe("3gpp:38.300@19.5.0");
+    const fixture = makeThreeGppZip();
+    const bucket = new FakeBucket();
+    const processor = makeProcessor();
+    const zipUrl = threeGppPaper.url!;
+    const { fetchImpl, calls } = routeFetch({
+      [zipUrl]: () =>
+        new Response(fixture.zipBytes.slice().buffer, {
+          status: 200,
+          headers: { "content-type": "application/zip" },
+        }),
+    });
+    const service = pipeline(bucket, processor, fetchImpl);
+    const result = await service.run(saved.canonicalKey);
+    expect(result.status).toBe("ready");
+    expect(result.scope).toBe("Scope paragraph one.\nScope paragraph two.");
+    expect(result.markdown).toContain("# 1 Scope");
+    expect(result.markdown).toContain("Body paragraph one.");
+    expect(result.markdown).not.toContain("Copyright Notification");
+    expect(result.markdown).not.toContain("PAGEREF");
+    expect(result.pdfSource).toBe("3gpp_docx");
+    expect(result.pdfUrl).toBe("/file/3gpp%3A38.300%4019.5.0");
+    expect(processor.classifyCalls).toBe(0);
+    expect(processor.convertCalls).toBe(0);
+    expect(calls).toEqual([zipUrl]);
+
+    const keys = Array.from(bucket.objects.keys()).sort();
+    expect(keys).toHaveLength(2);
+    expect(keys.some((key) => /^docs\/[0-9a-f]{64}\.docx$/.test(key))).toBe(true);
+    expect(keys.some((key) => /^fulltext\/[0-9a-f]{64}\.md$/.test(key))).toBe(true);
+    const wordKey = keys.find((key) => key.startsWith("docs/"))!;
+    const mdKey = keys.find((key) => key.startsWith("fulltext/"))!;
+    expect(Array.from(bucket.objects.get(wordKey)!)).toEqual(Array.from(fixture.docxBytes));
+    expect(new TextDecoder().decode(bucket.objects.get(mdKey)!)).toBe(result.markdown);
+
+    const row = (await resolvePaper(db, saved.canonicalKey)).paper!;
+    expect(row.fulltext_status).toBe("ready");
+    expect(row.fulltext_source).toBe("3gpp_docx");
+    expect(row.fulltext_md).toBe("");
+    expect(row.fulltext_r2_key).toBe(mdKey);
+    expect(row.pdf_r2_key).toBe(wordKey);
+    expect(row.pdf_source_url).toBe(zipUrl);
+    expect(row.pdf_url).toBe("/file/3gpp%3A38.300%4019.5.0");
+    expect(row.abstract).toBe("Scope paragraph one.\nScope paragraph two.");
+    expect(JSON.parse(row.metadata_json).abstract).toBe("Scope paragraph one.\nScope paragraph two.");
+
+    const callsBefore = calls.length;
+    const cached = await service.run(saved.canonicalKey);
+    expect(cached.status).toBe("ready");
+    expect(cached.markdown).toBe(result.markdown);
+    expect(cached.scope).toBe(result.scope);
+    expect(cached.pdfUrl).toBe(result.pdfUrl);
+    expect(calls.length).toBe(callsBefore);
+    expect(bucket.putCalls).toBe(2);
+  });
+
+  it("records too_large for an oversized 3GPP archive without storing Word or Markdown", async () => {
+    const saved = await savePaper(db, {
+      title: "Integrated Sensing and Communication; Stage 1 (Release 19)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2024,
+      month: 3,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TS 22.137 V19.1.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+      threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
+      source: "3gpp",
+      isPreprint: false,
+    });
+    const fixture = makeThreeGppZip({ number: "22.137", version: "19.1.0", date: "2024-03" });
+    const bucket = new FakeBucket();
+    const { fetchImpl } = routeFetch({
+      [saved.metadata.url!]: () => new Response(fixture.zipBytes.slice().buffer, { status: 200 }),
+    });
+    const result = await pipeline(bucket, makeProcessor(), fetchImpl, { maxPdfBytes: 10 }).run(saved.canonicalKey);
+    expect(result.status).toBe("too_large");
+    expect(bucket.putCalls).toBe(0);
+    const row = (await resolvePaper(db, saved.canonicalKey)).paper!;
+    expect(row.fulltext_status).toBe("too_large");
+    expect(row.pdf_r2_key).toBeNull();
+    expect(row.fulltext_r2_key).toBeNull();
+    expect(row.abstract).toBe("");
   });
 
   it("locates an arXiv preprint for a published DOI paper and aliases it", async () => {

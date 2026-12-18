@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 /** Minimal D1-compatible adapter backed by Node's built-in SQLite for repository tests. */
@@ -76,8 +76,13 @@ export class SqliteD1 {
   }
 
   applyMigrations(): void {
-    const sql = readFileSync(new URL("../../migrations/0001_init.sql", import.meta.url), "utf8");
-    this.sqlite.exec(sql);
+    const dir = new URL("../../migrations/", import.meta.url);
+    const files = readdirSync(dir)
+      .filter((name) => name.endsWith(".sql"))
+      .sort();
+    for (const file of files) {
+      this.sqlite.exec(readFileSync(new URL(file, dir), "utf8"));
+    }
   }
 
   close(): void {

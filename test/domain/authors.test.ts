@@ -15,7 +15,7 @@ describe("BibTeX author parsing", () => {
 
   it("keeps braced names intact and expands others", () => {
     expect(parseBibtexAuthors("{World Health Organization} and LeCun, Yann")).toEqual([
-      { family: "World Health Organization" },
+      { family: "World Health Organization", corporate: true },
       { family: "LeCun", given: "Yann" },
     ]);
     expect(parseBibtexAuthors("others")).toEqual([]);
@@ -32,6 +32,7 @@ describe("author formatting", () => {
       ]),
     ).toBe("Vaswani, Ashish and Shazeer, Noam and LeCun, Yann");
     expect(formatAuthors([{ family: "World Health Organization" }])).toBe("World Health Organization");
+    expect(formatAuthors([{ family: "3GPP", corporate: true }])).toBe("{3GPP}");
   });
 
   it("never emits et al.", () => {

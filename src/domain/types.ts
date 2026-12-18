@@ -1,4 +1,6 @@
-export type SourceName = "openalex" | "crossref" | "pubmed" | "semantic_scholar" | "arxiv";
+import type { ThreeGppSpecInfo } from "./threegpp";
+
+export type SourceName = "openalex" | "crossref" | "pubmed" | "semantic_scholar" | "arxiv" | "3gpp";
 
 export type BibEntryType =
   | "article"
@@ -13,6 +15,8 @@ export type BibEntryType =
 export interface Author {
   given?: string;
   family: string;
+  /** True for corporate/institutional authors such as 3GPP that stay braces-protected in BibTeX. */
+  corporate?: boolean;
 }
 
 /** Canonical bibliographic metadata shared by all sources and by BibTeX assembly. */
@@ -20,6 +24,7 @@ export interface PaperMetadata {
   title: string;
   authors: Author[];
   year?: number;
+  month?: number;
   entryType: BibEntryType;
   journal?: string;
   booktitle?: string;
@@ -47,6 +52,10 @@ export interface PaperMetadata {
   citationCount?: number;
   /** Source URL that actually serves the PDF, when known. */
   oaPdfUrl?: string;
+  /** Structured 3GPP specification identity for versioned TS/TR records. */
+  threeGpp?: ThreeGppSpecInfo;
+  /** Alternate official titles used for matching, e.g. the short DynaReport title. */
+  alternativeTitles?: string[];
 }
 
 export interface ParsedBibEntry {

@@ -1,4 +1,4 @@
-import { resolvePaper, type PaperRow } from "../db/repository";
+import { parsePaperMetadata, resolvePaper, type PaperRow } from "../db/repository";
 import { buildPaperUri, encodeIdentifierPath } from "../domain/identifiers";
 import type { ReadingLevel } from "../domain/types";
 import type { FulltextResult } from "./fulltext";
@@ -28,7 +28,7 @@ function absoluteFileUrl(origin: string, pathOrUrl: string | undefined, fallback
 
 function ambiguousMessage(rows: PaperRow[]): string {
   const candidates = rows.map((row) => row.doi ?? row.arxiv_id ?? row.canonical_key).join(", ");
-  return `Ambiguous citation key: resolves to multiple papers (${candidates}). Use a DOI or arXiv ID instead.`;
+  return `Ambiguous citation key: resolves to multiple papers (${candidates}). Use a DOI, arXiv ID, or 3GPP reference instead.`;
 }
 
 /** Reads abs/bibtex strictly from D1; fulltext/pdf go through the injected full-text provider. */
@@ -47,8 +47,25 @@ export async function readPaperResource(
   if (!paper) throw new Error(`Paper not found: ${identifier}`);
 
   const uriFor = (readingLevel: ReadingLevel) => buildPaperUri(paper.canonical_key, readingLevel);
+  const metadata = parsePaperMetadata(paper);
 
   if (level === "abs") {
+    if (metadata.threeGpp) {
+      if ((paper.abstract ?? "").trim() || paper.fulltext_status === "ready") {
+        return {
+          contents: [{ uri: uriFor("abs"), mimeType: "text/plain", text: paper.abstract ?? "" }],
+        };
+      }
+      const result = await fulltextProvider.ensureFulltext(paper.canonical_key);
+      if (result.status === "ready") {
+        return {
+          contents: [{ uri: uriFor("abs"), mimeType: "text/plain", text: result.scope ?? "" }],
+        };
+      }
+      return {
+        contents: [{ uri: uriFor("abs"), mimeType: "text/plain", text: result.message ?? "Full text is not available." }],
+      };
+    }
     return {
       contents: [{ uri: uriFor("abs"), mimeType: "text/plain", text: paper.abstract ?? "" }],
     };

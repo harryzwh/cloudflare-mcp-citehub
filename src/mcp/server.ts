@@ -13,6 +13,7 @@ import { createDataSources } from "../sources";
 const authorSchema = z.object({
   given: z.string().optional(),
   family: z.string(),
+  corporate: z.boolean().optional(),
 });
 
 const paperSummarySchema = z.object({
@@ -30,6 +31,14 @@ const paperSummarySchema = z.object({
     pmid: z.string().optional(),
     openalexId: z.string().optional(),
     semanticScholarId: z.string().optional(),
+    threeGpp: z
+      .object({
+        type: z.enum(["TS", "TR"]),
+        number: z.string(),
+        version: z.string(),
+        release: z.number(),
+      })
+      .optional(),
   }),
   uris: z.object({
     abs: z.string(),
@@ -40,7 +49,10 @@ const paperSummarySchema = z.object({
 });
 
 const searchInputSchema = z.object({
-  id: z.string().optional().describe("Exact DOI or arXiv ID to look up"),
+  id: z
+    .string()
+    .optional()
+    .describe("Exact DOI or arXiv ID, or a 3GPP specification reference such as TS 38.300 V19.5.0"),
   query: z.string().optional().describe("Free-text keywords"),
   title: z.string().optional().describe("Title words"),
   author: z.string().optional().describe("Author name"),
@@ -48,7 +60,7 @@ const searchInputSchema = z.object({
   openalex_field: z.string().optional().describe("OpenAlex field ID or display name"),
   year_from: z.number().int().min(1000).max(2999).optional().describe("Inclusive lower publication year"),
   year_to: z.number().int().min(1000).max(2999).optional().describe("Inclusive upper publication year"),
-  sources: z.array(z.enum(["arxiv", "openalex"])).optional().describe("Sources to query; defaults to both"),
+  sources: z.array(z.enum(["arxiv", "openalex", "3gpp"])).optional().describe("Sources to query; defaults to arXiv and OpenAlex"),
   sort: z.enum(["relevance", "date"]).optional().describe("Sort order; date is newest first"),
   limit: z.number().int().min(1).max(50).optional().describe("Maximum results to return (default 10)"),
   offset: z.number().int().min(0).optional().describe("Result offset for pagination (default 0)"),
@@ -123,7 +135,7 @@ export function createCiteHubServer(env: CiteHubEnv, origin: string): McpServer 
     {
       title: "Search papers",
       description:
-        "Search arXiv and OpenAlex for papers, merge duplicates, check arXiv results for formally published versions, and store results in the shared library. Returns BibTeX and abstracts; does not download full text.",
+        "Search arXiv and OpenAlex for papers, merge duplicates, check arXiv results for formally published versions, and store results in the shared library. Exact 3GPP TS/TR specification references (optionally with a version) are resolved through the 3GPP archive source. Returns BibTeX and abstracts; never downloads full text.",
       inputSchema: searchInputSchema,
       outputSchema: searchOutputSchema,
     },
@@ -142,7 +154,7 @@ export function createCiteHubServer(env: CiteHubEnv, origin: string): McpServer 
     {
       title: "Validate BibTeX",
       description:
-        "Validate one or more BibTeX entries against OpenAlex, Crossref, PubMed, Semantic Scholar, and arXiv. Matched entries are corrected from authoritative sources and stored; unmatched entries receive a fixed warning.",
+        "Validate one or more BibTeX entries against OpenAlex, Crossref, PubMed, Semantic Scholar, arXiv, and the 3GPP archive. Matched entries are corrected from authoritative sources and stored; unmatched entries receive a fixed warning.",
       inputSchema: validateInputSchema,
       outputSchema: validateOutputSchema,
     },

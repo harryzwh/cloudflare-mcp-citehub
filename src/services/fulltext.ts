@@ -1,7 +1,9 @@
-import { getPaperByKey, parsePaperMetadata, savePaper, updateFulltext } from "../db/repository";
+import { getPaperByKey, parsePaperMetadata, savePaper, updateAbstract, updateFulltext } from "../db/repository";
 import { encodeIdentifierPath, normalizeArxivId } from "../domain/identifiers";
 import { firstAuthorMatches, tokenSimilarity } from "../domain/text";
+import { threeGppArchiveZipUrl } from "../domain/threegpp";
 import type { PaperMetadata } from "../domain/types";
+import { parseThreeGppDocxZip } from "../sources/docx";
 import { htmlToMarkdown } from "../sources/html-to-markdown";
 import { errorMessage } from "../sources/http";
 import { extractScinetPdfUrl } from "../sources/scinet";
@@ -14,8 +16,9 @@ export interface FulltextResult {
   canonicalKey: string;
   message?: string;
   markdown?: string;
+  scope?: string;
   pdfUrl?: string;
-  pdfSource?: "arxiv_html" | "pdf";
+  pdfSource?: "arxiv_html" | "pdf" | "3gpp_docx";
 }
 
 export interface PdfClassification {
@@ -43,7 +46,7 @@ export const FULLTEXT_STATUS_MESSAGES: Record<Exclude<FulltextStatus, "ready">, 
   scanned: "This PDF appears to be scanned or image-based; it was not converted to Markdown or stored in R2.",
   unavailable: "No full-text PDF could be found for this paper.",
   failed: "Full-text processing failed; please try again later.",
-  too_large: "The PDF exceeds the 50 MB processing limit.",
+  too_large: "The file exceeds the 50 MB processing limit.",
   timeout: "Full-text processing exceeded the 25 second time limit.",
 };
 
@@ -292,6 +295,7 @@ export class FulltextPipeline {
   ): Promise<FulltextResult> {
     await updateFulltext(this.db, canonicalKey, {
       fulltext_md: "",
+      fulltext_r2_key: null,
       fulltext_source: "none",
       fulltext_status: status,
       fulltext_error: detail.slice(0, 500),
@@ -343,6 +347,88 @@ export class FulltextPipeline {
     return new TextDecoder().decode(bytes);
   }
 
+  private async cachedThreeGppResult(row: {
+    canonical_key: string;
+    fulltext_r2_key: string | null;
+    pdf_r2_key: string | null;
+    pdf_url: string | null;
+    abstract: string;
+  }): Promise<FulltextResult | undefined> {
+    if (!row.fulltext_r2_key || !row.pdf_r2_key) return undefined;
+    const object = await this.bucket.get(row.fulltext_r2_key);
+    if (!object) return undefined;
+    const markdown = new TextDecoder().decode(new Uint8Array(await object.arrayBuffer()));
+    return {
+      status: "ready",
+      canonicalKey: row.canonical_key,
+      markdown,
+      scope: row.abstract ?? "",
+      pdfUrl: row.pdf_url ?? `/file/${encodeIdentifierPath(row.canonical_key)}`,
+      pdfSource: "3gpp_docx",
+    };
+  }
+
+  private async acquireThreeGppFulltext(canonicalKey: string, metadata: PaperMetadata): Promise<FulltextResult> {
+    const info = metadata.threeGpp!;
+    const archiveUrl =
+      metadata.url && /\.zip$/i.test(metadata.url)
+        ? metadata.url
+        : threeGppArchiveZipUrl(info.number, info.version);
+    const response = await this.fetchWithDeadline(archiveUrl, {
+      headers: { Accept: "application/zip,application/octet-stream,*/*;q=0.8", "User-Agent": "CiteHub/0.1" },
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new AttemptError(`HTTP ${response.status} while downloading ${archiveUrl}`);
+    }
+    const zipBytes = await this.readBytes(response, this.maxPdfBytes);
+    if (zipBytes.byteLength < 4 || zipBytes[0] !== 0x50 || zipBytes[1] !== 0x4b) {
+      throw new AttemptError(`Response from ${archiveUrl} is not a ZIP archive`);
+    }
+    let parsed: Awaited<ReturnType<typeof parseThreeGppDocxZip>>;
+    try {
+      parsed = await parseThreeGppDocxZip(zipBytes);
+    } catch (error) {
+      throw new AttemptError(`3GPP DOCX conversion failed: ${errorMessage(error)}`);
+    }
+    if (this.remainingMs() <= 0) {
+      throw new PipelineError("timeout", "Processing deadline exceeded during 3GPP DOCX conversion");
+    }
+    const hash = await sha256Hex(canonicalKey);
+    const wordKey = `docs/${hash}.docx`;
+    const markdownKey = `fulltext/${hash}.md`;
+    try {
+      await this.bucket.put(wordKey, parsed.docxBytes, {
+        httpMetadata: { contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+      });
+      await this.bucket.put(markdownKey, new TextEncoder().encode(parsed.markdown), {
+        httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+      });
+    } catch (error) {
+      throw new PipelineError("failed", `R2 upload failed: ${errorMessage(error)}`);
+    }
+    await updateAbstract(this.db, canonicalKey, parsed.scope);
+    const pdfUrl = `/file/${encodeIdentifierPath(canonicalKey)}`;
+    await updateFulltext(this.db, canonicalKey, {
+      fulltext_md: "",
+      fulltext_r2_key: markdownKey,
+      fulltext_source: "3gpp_docx",
+      fulltext_status: "ready",
+      fulltext_error: null,
+      pdf_r2_key: wordKey,
+      pdf_source_url: archiveUrl,
+      pdf_url: pdfUrl,
+    });
+    return {
+      status: "ready",
+      canonicalKey,
+      markdown: parsed.markdown,
+      scope: parsed.scope,
+      pdfUrl,
+      pdfSource: "3gpp_docx",
+    };
+  }
+
   /** Ensures the Paper's full text is downloaded, converted, and cached; returns cached results when available. */
   async run(canonicalKey: string): Promise<FulltextResult> {
     let currentKey = canonicalKey;
@@ -353,6 +439,23 @@ export class FulltextPipeline {
       }
       if (row.fulltext_status === "scanned") {
         return { status: "scanned", canonicalKey, message: FULLTEXT_STATUS_MESSAGES.scanned };
+      }
+      let metadata = parsePaperMetadata(row);
+      if (metadata.threeGpp) {
+        if (row.fulltext_status === "ready") {
+          const cached = await this.cachedThreeGppResult(row);
+          if (cached) return cached;
+        }
+        this.deadline = Date.now() + this.timeoutMs;
+        await updateFulltext(this.db, currentKey, { fulltext_status: "processing", fulltext_error: null });
+        const attempt = await this.tryAttempt(() => this.acquireThreeGppFulltext(currentKey, metadata));
+        if (attempt.result) return attempt.result;
+        return await this.recordStatus(
+          currentKey,
+          "failed",
+          FULLTEXT_STATUS_MESSAGES.failed,
+          attempt.error ?? "3GPP full-text processing failed",
+        );
       }
       if (row.fulltext_status === "ready" && row.fulltext_md && row.pdf_r2_key) {
         return {
@@ -365,7 +468,6 @@ export class FulltextPipeline {
       }
 
       this.deadline = Date.now() + this.timeoutMs;
-      let metadata = parsePaperMetadata(row);
 
       if (!metadata.arxivId) {
         const preprint = await this.findArxivPreprint(metadata);

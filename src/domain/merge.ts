@@ -1,6 +1,7 @@
 import type { PaperMetadata, SourceName } from "./types";
 
 export const SOURCE_PRIORITY: Record<SourceName, number> = {
+  "3gpp": -1,
   openalex: 0,
   crossref: 1,
   pubmed: 2,
@@ -9,9 +10,10 @@ export const SOURCE_PRIORITY: Record<SourceName, number> = {
 };
 
 const FILLABLE_FIELDS: Array<keyof PaperMetadata> = [
-  "year", "journal", "booktitle", "volume", "number", "pages", "publisher", "address", "edition",
+  "year", "month", "journal", "booktitle", "volume", "number", "pages", "publisher", "address", "edition",
   "series", "school", "institution", "doi", "arxivId", "pmid", "openalexId", "semanticScholarId",
-  "abstract", "url", "isbn", "issn", "primaryClass", "citationCount", "oaPdfUrl",
+  "abstract", "url", "isbn", "issn", "primaryClass", "citationCount", "oaPdfUrl", "threeGpp",
+  "alternativeTitles",
 ];
 
 function isBlank(value: unknown): boolean {

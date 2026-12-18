@@ -11,7 +11,9 @@ export function normalizePages(input: string): string {
     .replace(/-{3,}/g, "--");
 }
 
-type FieldPair = [name: string, value: string];
+type FieldPair = [name: string, value: string, braced?: boolean];
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 function textField(name: string, value: string | undefined): FieldPair | undefined {
   const trimmed = value?.trim();
@@ -42,6 +44,9 @@ export function buildBibtex(record: PaperMetadata, citationKey: string): string 
   }
 
   if (record.year) fields.push(["year", String(record.year)]);
+  if (record.month && record.month >= 1 && record.month <= 12) {
+    fields.push(["month", MONTHS[record.month - 1]!, false]);
+  }
 
   const isArticle = entryType === "article";
   const isProceedings = entryType === "inproceedings" || entryType === "incollection";
@@ -83,7 +88,9 @@ export function buildBibtex(record: PaperMetadata, citationKey: string): string 
   if (!url && record.arxivId) url = `https://arxiv.org/abs/${record.arxivId}`;
   fields.push(rawField("url", url));
 
-  const lines = fields.filter((field): field is FieldPair => field !== undefined).map(([name, value]) => `  ${name} = {${value}}`);
+  const lines = fields
+    .filter((field): field is FieldPair => field !== undefined)
+    .map(([name, value, braced]) => `  ${name} = ${braced === false ? value : `{${value}}`}`);
   return `@${entryType}{${citationKey},\n${lines.join(",\n")}\n}`;
 }
 

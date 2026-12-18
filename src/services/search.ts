@@ -2,11 +2,12 @@ import { savePaper, type SavedPaper } from "../db/repository";
 import { buildPaperUri, normalizeArxivId, normalizeDoi, normalizePmid } from "../domain/identifiers";
 import { mergeAuthoritative } from "../domain/merge";
 import { normalizeNameToken, normalizeTitleForMatch } from "../domain/text";
+import { parseThreeGppSpecReference, type ParsedThreeGppRef, type ThreeGppSpecInfo } from "../domain/threegpp";
 import type { Author, PaperMetadata } from "../domain/types";
 import { errorMessage } from "../sources/http";
 import type { DataSources } from "../sources/types";
 
-export type SearchSource = "arxiv" | "openalex";
+export type SearchSource = "arxiv" | "openalex" | "3gpp";
 
 export interface SearchInput {
   id?: string;
@@ -38,6 +39,7 @@ export interface PaperSummary {
     pmid?: string;
     openalexId?: string;
     semanticScholarId?: string;
+    threeGpp?: ThreeGppSpecInfo;
   };
   uris: {
     abs: string;
@@ -75,6 +77,7 @@ export function buildPaperSummary(saved: SavedPaper): PaperSummary {
   if (metadata.pmid) identifiers.pmid = normalizePmid(metadata.pmid) ?? metadata.pmid;
   if (metadata.openalexId) identifiers.openalexId = metadata.openalexId.replace(/^https?:\/\/openalex\.org\//i, "");
   if (metadata.semanticScholarId) identifiers.semanticScholarId = metadata.semanticScholarId;
+  if (metadata.threeGpp) identifiers.threeGpp = metadata.threeGpp;
 
   const venue = venueOf(metadata);
   return {
@@ -84,7 +87,8 @@ export function buildPaperSummary(saved: SavedPaper): PaperSummary {
     authors: metadata.authors,
     ...(metadata.year ? { year: metadata.year } : {}),
     ...(venue ? { venue } : {}),
-    abstract: metadata.abstract ?? "",
+    // 3GPP search never downloads full text; scope is only exposed after an explicit read/list cache.
+    abstract: metadata.threeGpp ? "" : metadata.abstract ?? "",
     bibtex: saved.bibtex,
     identifiers,
     uris: {
@@ -193,6 +197,7 @@ async function enrichArxivRecords(
 
 function identityKeys(record: PaperMetadata): string[] {
   const keys: string[] = [];
+  if (record.threeGpp) keys.push(`3gpp:${record.threeGpp.number}@${record.threeGpp.version}`);
   const doi = record.doi ? normalizeDoi(record.doi) : undefined;
   if (doi && !doi.startsWith("10.48550/arxiv.")) keys.push(`doi:${doi}`);
   const arxivId = record.arxivId ? normalizeArxivId(record.arxivId) : undefined;
@@ -257,14 +262,25 @@ export async function searchPapers(input: SearchInput, deps: SearchDeps): Promis
   if (!hasCriteria) throw new Error("At least one of id, query, title, or author is required");
 
   let normalizedId: string | undefined;
+  let threeGppRef: ParsedThreeGppRef | undefined;
   if (input.id?.trim()) {
     const arxivId = normalizeArxivId(input.id);
     const doi = arxivId ? undefined : normalizeDoi(input.id);
-    if (!arxivId && !doi) throw new Error("id must be a valid DOI or arXiv ID");
-    normalizedId = arxivId ?? doi;
+    if (!arxivId && !doi) {
+      threeGppRef = parseThreeGppSpecReference(input.id);
+      if (!threeGppRef) {
+        throw new Error("id must be a valid DOI or arXiv ID, or a 3GPP specification reference");
+      }
+    } else {
+      normalizedId = arxivId ?? doi;
+    }
   }
 
-  const selectedSources: SearchSource[] = input.sources && input.sources.length > 0 ? input.sources : ["arxiv", "openalex"];
+  const selectedSources: SearchSource[] = threeGppRef
+    ? ["3gpp"]
+    : input.sources && input.sources.length > 0
+      ? input.sources
+      : ["arxiv", "openalex"];
   const limit = input.limit ?? 10;
   const offset = input.offset ?? 0;
   const sort = input.sort ?? "relevance";
@@ -290,8 +306,29 @@ export async function searchPapers(input: SearchInput, deps: SearchDeps): Promis
   const warnings: string[] = [];
   let openAlexRecords: PaperMetadata[] = [];
   let arxivRecords: PaperMetadata[] = [];
+  let threeGppRecords: PaperMetadata[] = [];
 
   const tasks: Array<Promise<void>> = [];
+  if (threeGppRef) {
+    tasks.push(
+      deps.sources
+        .lookupThreeGpp({
+          specNumber: threeGppRef.number,
+          ...(threeGppRef.version ? { version: threeGppRef.version } : {}),
+          ...(threeGppRef.type ? { type: threeGppRef.type } : {}),
+        })
+        .then(
+          (records) => {
+            threeGppRecords = records;
+          },
+          (error) => {
+            warnings.push(`3GPP search failed: ${errorMessage(error)}`);
+          },
+        ),
+    );
+  } else if (selectedSources.length === 1 && selectedSources[0] === "3gpp") {
+    warnings.push("3GPP search supports exact specification number/version lookup via the id parameter only.");
+  }
   if (selectedSources.includes("openalex")) {
     tasks.push(
       deps.sources.searchOpenAlex(sourceQuery).then(
@@ -323,6 +360,7 @@ export async function searchPapers(input: SearchInput, deps: SearchDeps): Promis
   const ranked: RankedCandidate[] = [];
   openAlexRecords.forEach((record, index) => ranked.push({ record, rank: index, order: 0 }));
   resolvedArxiv.forEach((record, index) => ranked.push({ record, rank: index, order: 1 }));
+  threeGppRecords.forEach((record, index) => ranked.push({ record, rank: index, order: 2 }));
 
   const deduplicated = deduplicate(ranked);
   const merged = deduplicated.filter((entry) => {

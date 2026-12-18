@@ -1,6 +1,15 @@
 import { buildBibtex } from "../domain/bibtex";
 import { generateCitationKey } from "../domain/citation-key";
 import { canonicalArxivFromDoi, normalizeArxivId, normalizeDoi, normalizePmid } from "../domain/identifiers";
+import {
+  canonicalThreeGppKey,
+  formatThreeGppVersion,
+  parseThreeGppSpecReference,
+  parseThreeGppVersion,
+  threeGppCitationKey,
+  threeGppIdentifierNormalized,
+  threeGppIdentifierValue,
+} from "../domain/threegpp";
 import type { Author, PaperMetadata } from "../domain/types";
 
 export interface PaperRow {
@@ -19,6 +28,7 @@ export interface PaperRow {
   openalex_id: string | null;
   semantic_scholar_id: string | null;
   fulltext_md: string;
+  fulltext_r2_key: string | null;
   fulltext_source: string;
   fulltext_status: string;
   fulltext_error: string | null;
@@ -32,6 +42,7 @@ export interface PaperRow {
 
 export interface FulltextPatch {
   fulltext_md?: string;
+  fulltext_r2_key?: string | null;
   fulltext_source?: string;
   fulltext_status?: string;
   fulltext_error?: string | null;
@@ -89,6 +100,14 @@ function metadataIdentifiers(metadata: PaperMetadata): IdentifierValue[] {
     if (normalized) add("openalex", metadata.openalexId, normalized);
   }
   if (metadata.semanticScholarId) add("semantic_scholar", metadata.semanticScholarId, metadata.semanticScholarId.trim());
+  if (metadata.threeGpp) {
+    const { type, number, version } = metadata.threeGpp;
+    add(
+      "3gpp",
+      threeGppIdentifierValue(type, number, version),
+      threeGppIdentifierNormalized(number, version),
+    );
+  }
   return ids;
 }
 
@@ -109,6 +128,8 @@ function normalizeLookupIdentifiers(input: string): IdentifierValue[] {
   const openAlex = /^W\d+$/i.exec(decoded)?.[0]?.toUpperCase();
   if (openAlex) add("openalex", openAlex);
   if (/^bibtex:[0-9a-f]+$/i.test(decoded)) add("bibtex", decoded.toLowerCase());
+  const threeGpp = parseThreeGppSpecReference(decoded);
+  if (threeGpp?.version) add("3gpp", threeGppIdentifierNormalized(threeGpp.number, threeGpp.version));
   return candidates;
 }
 
@@ -252,9 +273,10 @@ function mergeWithExisting(existing: PaperMetadata | undefined, incoming: PaperM
     source: incoming.source,
   };
   const optionalKeys: Array<keyof PaperMetadata> = [
-    "year", "journal", "booktitle", "volume", "number", "pages", "publisher", "address", "edition",
+    "year", "month", "journal", "booktitle", "volume", "number", "pages", "publisher", "address", "edition",
     "series", "school", "institution", "doi", "arxivId", "pmid", "openalexId", "semanticScholarId",
-    "abstract", "url", "isbn", "issn", "primaryClass", "citationCount", "oaPdfUrl",
+    "abstract", "url", "isbn", "issn", "primaryClass", "citationCount", "oaPdfUrl", "threeGpp",
+    "alternativeTitles",
   ];
   for (const key of optionalKeys) {
     if ((merged as unknown as Record<string, unknown>)[key] === undefined) {
@@ -287,6 +309,15 @@ function normalizeMetadataIdentifiers(metadata: PaperMetadata): PaperMetadata {
     const normalizedPmid = normalizePmid(next.pmid);
     if (normalizedPmid) next.pmid = normalizedPmid;
     else delete next.pmid;
+  }
+  if (next.threeGpp) {
+    const parsedVersion = parseThreeGppVersion(next.threeGpp.version);
+    if (parsedVersion) {
+      next.threeGpp = {
+        ...next.threeGpp,
+        version: formatThreeGppVersion(parsedVersion),
+      };
+    }
   }
   return next;
 }
@@ -361,7 +392,9 @@ export async function savePaper(
     ? normalizeDoi(incomingMetadata.doi)
     : incomingMetadata.arxivId
       ? normalizeArxivId(incomingMetadata.arxivId)
-      : undefined;
+      : incomingMetadata.threeGpp
+        ? canonicalThreeGppKey(incomingMetadata.threeGpp.number, incomingMetadata.threeGpp.version)
+        : undefined;
   const fallbackKey = explicitKey ? undefined : await fallbackCanonicalKey(incomingMetadata);
 
   const found = new Map<string, PaperRow>();
@@ -394,7 +427,10 @@ export async function savePaper(
 
   const existingTarget = existingRows.find((row) => row.canonical_key === targetKey);
   const orderedExisting = [...existingRows].sort((a, b) => rowQuality(b) - rowQuality(a));
-  const existingWithFulltext = existingRows.find((row) => row.fulltext_status === "ready" && row.fulltext_md) ?? existingTarget ?? orderedExisting[0];
+  const existingWithFulltext =
+    existingRows.find((row) => row.fulltext_status === "ready" && (row.fulltext_md || row.fulltext_r2_key)) ??
+    existingTarget ??
+    orderedExisting[0];
   const existingWithPdf = existingRows.find((row) => row.pdf_r2_key) ?? existingWithFulltext;
   const baseExisting = existingTarget ?? existingWithFulltext ?? orderedExisting[0];
   const existingMetadata = parseExistingMetadata(baseExisting);
@@ -427,6 +463,8 @@ export async function savePaper(
   } else if (existingRows.length > 0) {
     const keySource = existingTarget ?? existingWithFulltext ?? existingRows[0]!;
     baseCitationKey = keySource.citation_key;
+  } else if (mergedMetadata.threeGpp) {
+    baseCitationKey = threeGppCitationKey(mergedMetadata.threeGpp.number, mergedMetadata.threeGpp.version);
   } else {
     baseCitationKey = generateCitationKey(mergedMetadata);
   }
@@ -468,9 +506,9 @@ export async function savePaper(
       `INSERT INTO papers (
         canonical_key, citation_key, title, authors_json, year, venue, abstract, bibtex, entry_type,
         doi, arxiv_id, pmid, openalex_id, semantic_scholar_id,
-        fulltext_md, fulltext_source, fulltext_status, fulltext_error, pdf_r2_key, pdf_source_url, pdf_url,
+        fulltext_md, fulltext_r2_key, fulltext_source, fulltext_status, fulltext_error, pdf_r2_key, pdf_source_url, pdf_url,
         metadata_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(canonical_key) DO UPDATE SET
         citation_key = excluded.citation_key,
         title = excluded.title,
@@ -486,6 +524,7 @@ export async function savePaper(
         openalex_id = excluded.openalex_id,
         semantic_scholar_id = excluded.semantic_scholar_id,
         fulltext_md = excluded.fulltext_md,
+        fulltext_r2_key = excluded.fulltext_r2_key,
         fulltext_source = excluded.fulltext_source,
         fulltext_status = excluded.fulltext_status,
         fulltext_error = excluded.fulltext_error,
@@ -510,6 +549,7 @@ export async function savePaper(
       mergedMetadata.openalexId ?? null,
       mergedMetadata.semanticScholarId ?? null,
       existingWithFulltext?.fulltext_md ?? "",
+      existingWithFulltext?.fulltext_r2_key ?? null,
       existingWithFulltext?.fulltext_source ?? "none",
       existingWithFulltext?.fulltext_status ?? "none",
       existingWithFulltext?.fulltext_error ?? null,
@@ -568,6 +608,7 @@ export async function listPapers(
 
 const FULLTEXT_PATCH_COLUMNS = new Set([
   "fulltext_md",
+  "fulltext_r2_key",
   "fulltext_source",
   "fulltext_status",
   "fulltext_error",
@@ -594,6 +635,31 @@ export async function updateFulltext(
   params.push(now.toISOString());
   params.push(canonicalKey);
   await db.prepare(`UPDATE papers SET ${sets.join(", ")} WHERE canonical_key = ?`).bind(...params).run();
+}
+
+/** Stores the 3GPP scope/abstract on a Paper and keeps metadata_json in sync. */
+export async function updateAbstract(
+  db: D1Database,
+  canonicalKey: string,
+  abstract: string,
+  now = new Date(),
+): Promise<void> {
+  const row = await getPaperByKey(db, canonicalKey);
+  if (!row) return;
+  let metadataJson = row.metadata_json;
+  try {
+    const parsed = JSON.parse(metadataJson) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object") {
+      parsed.abstract = abstract;
+      metadataJson = JSON.stringify(parsed);
+    }
+  } catch {
+    // Keep the existing metadata JSON when it cannot be parsed.
+  }
+  await db
+    .prepare("UPDATE papers SET abstract = ?, metadata_json = ?, updated_at = ? WHERE canonical_key = ?")
+    .bind(abstract, metadataJson, now.toISOString(), canonicalKey)
+    .run();
 }
 
 /** Parses a PaperRow's stored metadata (used by the full-text pipeline). */

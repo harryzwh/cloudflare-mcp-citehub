@@ -61,6 +61,28 @@ async function gatherCandidates(query: BibEntryQuery, sources: DataSources): Pro
 
 async function validateOne(entry: ParsedBibEntry, deps: ValidateDeps): Promise<{ valid: true; bibtex: string } | { valid: false }> {
   const query = extractBibEntryQuery(entry);
+  if (query.threeGpp) {
+    if (!query.title) return { valid: false };
+    let candidates: PaperMetadata[] = [];
+    try {
+      candidates = await deps.sources.lookupThreeGpp({
+        specNumber: query.threeGpp.number,
+        ...(query.threeGpp.version ? { version: query.threeGpp.version } : {}),
+        ...(query.threeGpp.type ? { type: query.threeGpp.type } : {}),
+      });
+    } catch {
+      candidates = [];
+    }
+    const matched = candidates.filter((candidate) => candidateMatchesEntry(query, candidate));
+    if (matched.length === 0) return { valid: false };
+    const authoritative = mergeAuthoritative(matched);
+    const saved = await savePaper(deps.db, authoritative, {
+      preferredCitationKey: entry.citationKey,
+      replaceMetadata: true,
+    });
+    return { valid: true, bibtex: saved.bibtex };
+  }
+
   const hasIdentifier = Boolean(query.ids.doi || query.ids.arxiv || query.ids.pmid);
   const canAnchorMatch = Boolean(query.title && query.authors.length > 0 && query.year);
   if (!hasIdentifier && !canAnchorMatch) return { valid: false };

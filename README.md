@@ -1,14 +1,15 @@
 # CiteHub
 
-CiteHub is an MCP literature service for Cloudflare Workers. It searches arXiv and OpenAlex, validates and corrects BibTeX entries against five scholarly sources, caches full text on demand, and serves paper reading resources.
+CiteHub is an MCP literature service for Cloudflare Workers. It searches arXiv and OpenAlex, resolves exact 3GPP TS/TR specification versions, validates and corrects BibTeX entries against scholarly sources and the 3GPP archive, caches full text on demand, and serves paper reading resources.
 
 ## Features
 
 - **Tools** (all on `/mcp`): `search`, `validate`, and `list`.
 - **Resource**: `paper://{identifier}/{level}` with `abs`, `fulltext`, `bibtex`, and `pdf` levels served through `resources/read`.
-- **Public file endpoint**: `GET /file/{identifier}` serves cached PDFs from R2 without authentication.
-- **Storage**: D1 for papers and identifier aliases, R2 for PDFs, and one SQLite-backed Durable Object per Paper for full-text processing.
-- **Full-text pipeline**: arXiv HTML first, arXiv PDF fallback, then OpenAlex open-access PDF, then sci-net (enabled by default). Scanned PDFs are never converted or stored in R2.
+- **Public file endpoint**: `GET /file/{identifier}` serves cached PDFs (or 3GPP Word `.docx` files) from R2 without authentication.
+- **Storage**: D1 for papers and identifier aliases, R2 for PDFs, 3GPP Word files, and large 3GPP Markdown, and one SQLite-backed Durable Object per Paper for full-text processing.
+- **Full-text pipeline**: arXiv HTML first, arXiv PDF fallback, then OpenAlex open-access PDF, then sci-net (enabled by default). Scanned PDFs are never converted or stored in R2. 3GPP TS/TR versions are converted directly from the archive DOCX with scope extraction; their `pdf` reading level serves the Word file.
+- **3GPP**: exact version lookup via `search.id` (for example `TS 38.300 V19.5.0`), 3GPP BibTeX validation by specification number + normalized title, and version-specific canonical keys. 3GPP requests never download the full document during `search`.
 - **MCP transport**: stateless Streamable HTTP with JSON responses, compatible with both 2025-era and 2026-era MCP clients.
 
 Read `AGENTS.md` for the full behavioural contract and `GLOSSARY.md` for domain terminology.
@@ -38,12 +39,12 @@ Manual MCP calls need `Authorization: Bearer <MCP_AUTH_TOKEN>`. `GET /health` is
 
 - `src/index.ts` — Worker entry, auth, routing (`/mcp`, `/file/*`, `/health`), MCP transport wiring.
 - `src/mcp/server.ts` — tool schemas/registrations and the custom `resources/read` handler.
-- `src/domain/` — identifiers, BibTeX parsing/assembly, citation keys, author/title normalization, matching, authority merging.
-- `src/sources/` — arXiv, OpenAlex, Crossref, PubMed, Semantic Scholar, sci-net, and HTML-to-Markdown helpers.
+- `src/domain/` — identifiers, 3GPP specification references/version codes, BibTeX parsing/assembly, citation keys, author/title normalization, matching, authority merging.
+- `src/sources/` — arXiv, OpenAlex, Crossref, PubMed, Semantic Scholar, 3GPP archive, streaming DOCX-to-Markdown, sci-net, and HTML-to-Markdown helpers.
 - `src/services/` — search, validate, read, and full-text pipeline orchestration.
 - `src/db/repository.ts` — D1 persistence with identifier alias merging and citation-key collision handling.
 - `src/durable-objects/paper-processor.ts` — per-Paper Durable Object running `@firecrawl/pdf-inspector-wasm`.
-- `migrations/0001_init.sql` — D1 schema.
+- `migrations/0001_init.sql`, `migrations/0002_3gpp.sql` — D1 schema and 3GPP R2 Markdown pointer column.
 - `test/` — unit and service tests using Vitest, including a Node SQLite adapter for repository tests.
 - `scripts/smoke.mjs` — live MCP smoke test against a running local worker.
 

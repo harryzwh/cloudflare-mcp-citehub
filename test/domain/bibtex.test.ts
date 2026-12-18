@@ -96,6 +96,54 @@ describe("buildBibtex", () => {
     );
   });
 
+  it("builds a 3GPP @techreport with corporate author braces and month", () => {
+    const entry = buildBibtex(
+      {
+        title: "Feasibility Study on Integrated Sensing and Communication (Release 19)",
+        authors: [{ family: "3GPP", corporate: true }],
+        year: 2024,
+        month: 6,
+        entryType: "techreport",
+        institution: "3rd Generation Partnership Project",
+        number: "TR 22.837 V19.4.0",
+        url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.837/22837-j40.zip",
+        source: "3gpp",
+        isPreprint: false,
+      },
+      "3gpp22837v19_4_0",
+    );
+    expect(entry).toBe(
+      [
+        "@techreport{3gpp22837v19_4_0,",
+        "  author = {{3GPP}},",
+        "  title = {Feasibility Study on Integrated Sensing and Communication (Release 19)},",
+        "  year = {2024},",
+        "  month = jun,",
+        "  institution = {3rd Generation Partnership Project},",
+        "  number = {TR 22.837 V19.4.0},",
+        "  url = {https://www.3gpp.org/ftp/Specs/archive/22_series/22.837/22837-j40.zip}",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("protects acronyms in 3GPP titles", () => {
+    const entry = buildBibtex(
+      {
+        title: "Study on Artificial Intelligence (AI)/Machine Learning (ML) for NR air interface (Release 18)",
+        authors: [{ family: "3GPP", corporate: true }],
+        year: 2024,
+        entryType: "techreport",
+        institution: "3rd Generation Partnership Project",
+        number: "TR 38.843 V18.0.0",
+        source: "3gpp",
+        isPreprint: false,
+      },
+      "3gpp38843v18_0_0",
+    );
+    expect(entry).toContain("title = {Study on Artificial Intelligence ({AI})/Machine Learning ({ML}) for {NR} air interface (Release 18)}");
+  });
+
   it("keeps unicode text and does not escape url/doi/eprint", () => {
     const entry = buildBibtex(
       {

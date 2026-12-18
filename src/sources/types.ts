@@ -27,6 +27,12 @@ export interface ValidationQuery {
   year?: number;
 }
 
+export interface ThreeGppLookupQuery {
+  specNumber: string;
+  version?: string;
+  type?: "TS" | "TR";
+}
+
 /** Minimal publication info returned by the Semantic Scholar batch endpoint. */
 export interface SemanticScholarBatchInfo {
   doi?: string;
@@ -46,6 +52,7 @@ export interface DataSources {
   lookupPubMed(query: ValidationQuery): Promise<PaperMetadata[]>;
   lookupSemanticScholar(query: ValidationQuery): Promise<PaperMetadata[]>;
   lookupArxiv(query: ValidationQuery): Promise<PaperMetadata[]>;
+  lookupThreeGpp(query: ThreeGppLookupQuery): Promise<PaperMetadata[]>;
   getOpenAlexByDoi(doi: string): Promise<PaperMetadata | undefined>;
   getOpenAlexByArxivId(arxivId: string): Promise<PaperMetadata | undefined>;
   batchSemanticScholarByArxivIds(arxivIds: string[]): Promise<Map<string, SemanticScholarBatchInfo>>;

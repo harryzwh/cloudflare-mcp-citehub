@@ -94,15 +94,20 @@ async function handleFile(request: Request, env: CiteHubEnv, url: URL): Promise<
   const resolved = await resolvePaper(env.DB, identifier);
   const paper = resolved.paper;
   if (!paper || !paper.pdf_r2_key) {
-    return new Response("PDF not available", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    return new Response("File not available", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
   const object = await env.PDF_BUCKET.get(paper.pdf_r2_key);
   if (!object) {
-    return new Response("PDF not available", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    return new Response("File not available", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
   }
-  const filename = `${paper.citation_key.replace(/[^A-Za-z0-9_.-]/g, "_")}.pdf`;
+  const isWordDocument = paper.pdf_r2_key.toLowerCase().endsWith(".docx");
+  const extension = isWordDocument ? "docx" : "pdf";
+  const contentType = isWordDocument
+    ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    : "application/pdf";
+  const filename = `${paper.citation_key.replace(/[^A-Za-z0-9_.-]/g, "_")}.${extension}`;
   const headers = new Headers({
-    "Content-Type": "application/pdf",
+    "Content-Type": contentType,
     "Content-Length": String(object.size),
     "Content-Disposition": `inline; filename="${filename}"`,
     "Cache-Control": "public, max-age=3600",

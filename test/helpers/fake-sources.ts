@@ -11,6 +11,7 @@ export function fakeSources(overrides: Partial<DataSources> = {}): DataSources {
     lookupPubMed: empty,
     lookupSemanticScholar: empty,
     lookupArxiv: empty,
+    lookupThreeGpp: empty,
     getOpenAlexByDoi: async () => undefined,
     getOpenAlexByArxivId: async () => undefined,
     batchSemanticScholarByArxivIds: async () => new Map(),

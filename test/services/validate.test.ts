@@ -47,6 +47,26 @@ describe("extractBibEntryQuery", () => {
     expect(query.authors).toHaveLength(2);
   });
 
+  it("extracts a 3GPP specification reference from number or archive URL fields", () => {
+    const [entry] = parseBibtexEntries(`@techreport{3gpp22837,
+      author = {{3GPP}},
+      title = {Feasibility Study on Integrated Sensing and Communication (Release 19)},
+      number = {TR 22.837 V19.4.0},
+      year = {2024}
+    }`);
+    expect(extractBibEntryQuery(entry!).threeGpp).toEqual({
+      type: "TR",
+      number: "22.837",
+      version: "19.4.0",
+    });
+
+    const [fromUrl] = parseBibtexEntries(`@techreport{3gpp38300,
+      title = {NR; NR and NG-RAN Overall Description; Stage-2},
+      url = {https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip}
+    }`);
+    expect(extractBibEntryQuery(fromUrl!).threeGpp).toEqual({ number: "38.300", version: "19.5.0" });
+  });
+
   it("recognizes direct identifier hits", () => {
     const candidate: PaperMetadata = {
       title: "Deep learning",
@@ -238,6 +258,183 @@ describe("validateBibtex", () => {
     );
     expect(output.results[0]!.bibtex).toContain("@article{deep2015,");
     expect(output.results[1]!.bibtex).toContain("@article{deep2015a,");
+  });
+
+  it("validates a 3GPP entry by spec number and normalized title, rewriting all fields", async () => {
+    const record: PaperMetadata = {
+      title: "Feasibility Study on Integrated Sensing and Communication (Release 19)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2024,
+      month: 6,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TR 22.837 V19.4.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.837/22837-j40.zip",
+      threeGpp: { type: "TR", number: "22.837", version: "19.4.0", release: 19 },
+      source: "3gpp",
+      isPreprint: false,
+    };
+    const queries: unknown[] = [];
+    const sources = fakeSources({
+      lookupThreeGpp: async (query) => {
+        queries.push(query);
+        return [record];
+      },
+      lookupOpenAlex: async () => {
+        throw new Error("OpenAlex must not be queried for 3GPP entries");
+      },
+      lookupCrossref: async () => {
+        throw new Error("Crossref must not be queried for 3GPP entries");
+      },
+    });
+    const output = await validateBibtex(
+      `@techreport{3gpp22837,
+        author = {Wrong Author},
+        title = {Feasibility Study on Integrated Sensing and Communication (Release 19)},
+        institution = {Wrong Institution},
+        number = {TR 22.837 V19.4.0},
+        year = {1999}
+      }`,
+      { db, sources },
+    );
+    expect(queries).toEqual([{ specNumber: "22.837", version: "19.4.0", type: "TR" }]);
+    expect(output.results[0]!.valid).toBe(true);
+    const bibtex = output.results[0]!.bibtex!;
+    expect(bibtex).toContain("@techreport{3gpp22837,");
+    expect(bibtex).toContain("author = {{3GPP}}");
+    expect(bibtex).toContain("title = {Feasibility Study on Integrated Sensing and Communication (Release 19)}");
+    expect(bibtex).toContain("institution = {3rd Generation Partnership Project}");
+    expect(bibtex).toContain("number = {TR 22.837 V19.4.0}");
+    expect(bibtex).toContain("month = jun");
+    expect(bibtex).toContain("year = {2024}");
+    expect(bibtex).toContain("url = {https://www.3gpp.org/ftp/Specs/archive/22_series/22.837/22837-j40.zip}");
+    expect(bibtex).not.toContain("Wrong");
+    expect(bibtex).not.toContain("1999");
+    const resolved = await resolvePaper(db, "TR 22.837 V19.4.0");
+    expect(resolved.paper?.canonical_key).toBe("3gpp:22.837@19.4.0");
+    expect(resolved.paper?.abstract).toBe("");
+  });
+
+  it("matches a 3GPP short title and accepts any input author/year", async () => {
+    const record: PaperMetadata = {
+      title: "Service requirements for Integrated Sensing and Communication; Stage 1 (Release 19)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2024,
+      month: 3,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TS 22.137 V19.1.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-j10.zip",
+      threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
+      source: "3gpp",
+      isPreprint: false,
+    };
+    const sources = fakeSources({ lookupThreeGpp: async () => [record] });
+    const output = await validateBibtex(
+      `@techreport{3gpp22137,
+        author = {Someone Else},
+        title = {Integrated Sensing and Communication (Release 19)},
+        number = {TS 22.137 V19.1.0},
+        year = {2020}
+      }`,
+      { db, sources },
+    );
+    expect(output.results[0]!.valid).toBe(true);
+    const bibtex = output.results[0]!.bibtex!;
+    expect(bibtex).toContain("title = {Service requirements for Integrated Sensing and Communication; Stage 1 (Release 19)}");
+    expect(bibtex).toContain("month = mar");
+    expect(bibtex).toContain("year = {2024}");
+  });
+
+  it("matches 3GPP titles when one side includes a parenthetical acronym such as (ISAC)", async () => {
+    const record: PaperMetadata = {
+      title: "Study on Integrated Sensing and Communication (ISAC) for NR (Release 20)",
+      alternativeTitles: ["Study on Integrated Sensing and Communication for NR"],
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2026,
+      month: 6,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TR 38.765 V20.0.0",
+      source: "3gpp",
+      isPreprint: false,
+      threeGpp: { type: "TR", number: "38.765", version: "20.0.0", release: 20 },
+    };
+    const sources = fakeSources({ lookupThreeGpp: async () => [record] });
+    const output = await validateBibtex(
+      `@techreport{tr38765, title={Study on Integrated Sensing and Communication for NR (Release 20)}, number={TR 38.765 V20.0.0}}`,
+      { db, sources },
+    );
+    expect(output.results[0]!.valid).toBe(true);
+  });
+
+  it("resolves the latest 3GPP version when the input has no version", async () => {
+    const queries: unknown[] = [];
+    const record: PaperMetadata = {
+      title: "Integrated Sensing and Communication; Stage 1 (Release 21)",
+      alternativeTitles: ["Integrated Sensing and Communication"],
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2026,
+      month: 10,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TS 22.137 V21.0.0",
+      url: "https://www.3gpp.org/ftp/Specs/archive/22_series/22.137/22137-l00.zip",
+      threeGpp: { type: "TS", number: "22.137", version: "21.0.0", release: 21 },
+      source: "3gpp",
+      isPreprint: false,
+    };
+    const sources = fakeSources({
+      lookupThreeGpp: async (query) => {
+        queries.push(query);
+        return [record];
+      },
+    });
+    const output = await validateBibtex(
+      `@techreport{modernIC,
+        title = {Integrated Sensing and Communication},
+        number = {TS 22.137}
+      }`,
+      { db, sources },
+    );
+    expect(queries).toEqual([{ specNumber: "22.137", type: "TS" }]);
+    expect(output.results[0]!.valid).toBe(true);
+    expect(output.results[0]!.bibtex).toContain("number = {TS 22.137 V21.0.0}");
+    expect(output.results[0]!.bibtex).toContain("year = {2026}");
+  });
+
+  it("rejects a 3GPP entry when the normalized title does not match or the version is missing", async () => {
+    const record: PaperMetadata = {
+      title: "Feasibility Study on Integrated Sensing and Communication (Release 19)",
+      authors: [{ family: "3GPP", corporate: true }],
+      year: 2024,
+      month: 6,
+      entryType: "techreport",
+      institution: "3rd Generation Partnership Project",
+      number: "TR 22.837 V19.4.0",
+      source: "3gpp",
+      isPreprint: false,
+      threeGpp: { type: "TR", number: "22.837", version: "19.4.0", release: 19 },
+    };
+    const sources = fakeSources({
+      lookupThreeGpp: async (query) => (query.version === "19.4.0" ? [record] : []),
+    });
+    const wrongTitle = await validateBibtex(
+      `@techreport{badTitle, title={An Unrelated Study on Radar}, number={TR 22.837 V19.4.0}}`,
+      { db, sources },
+    );
+    expect(wrongTitle.results[0]).toEqual({
+      index: 0,
+      inputKey: "badTitle",
+      valid: false,
+      warning: FIXED_WARNING,
+    });
+    const missingVersion = await validateBibtex(
+      `@techreport{missingVersion, title={Feasibility Study on Integrated Sensing and Communication (Release 19)}, number={TR 22.837 V19.9.0}}`,
+      { db, sources },
+    );
+    expect(missingVersion.results[0]).toMatchObject({ valid: false, warning: FIXED_WARNING });
+    expect(sqlite.sqlite.prepare("SELECT COUNT(*) AS count FROM papers").get()).toEqual({ count: 0 });
   });
 
   it("fails entries lacking a year without a direct identifier hit", async () => {
