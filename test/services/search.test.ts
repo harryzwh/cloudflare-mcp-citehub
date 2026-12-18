@@ -85,7 +85,7 @@ const threeGppRecord: PaperMetadata = {
   entryType: "techreport",
   institution: "3rd Generation Partnership Project",
   number: "22.137",
-  url: "https://www.3gpp.org/dynareport/22.137.htm",
+  url: "https://www.3gpp.org/dynareport/22137.htm",
   threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
   source: "3gpp",
   isPreprint: false,
@@ -219,7 +219,7 @@ describe("searchPapers", () => {
     expect(result.bibtex).toContain("type = {TS}");
     expect(result.bibtex).toContain("number = {22.137}");
     expect(result.bibtex).toContain("revision = {19.1.0}");
-    expect(result.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22.137.htm}");
+    expect(result.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22137.htm}");
     expect(result.identifiers.threeGpp).toEqual({ type: "TS", number: "22.137", revision: "19.1.0", release: 19 });
     expect(result.uris.abs).toBe("paper://3gpp:22.137@19.1.0/abs");
     expect(result.uris.pdf).toBe("paper://3gpp:22.137@19.1.0/pdf");

@@ -106,7 +106,7 @@ describe("buildBibtex", () => {
         entryType: "techreport",
         institution: "3rd Generation Partnership Project",
         number: "22.837",
-        url: "https://www.3gpp.org/dynareport/22.837.htm",
+        url: "https://www.3gpp.org/dynareport/22837.htm",
         threeGpp: { type: "TR", number: "22.837", version: "19.4.0", release: 19 },
         source: "3gpp",
         isPreprint: false,
@@ -124,7 +124,7 @@ describe("buildBibtex", () => {
         "  type = {TR},",
         "  number = {22.837},",
         "  revision = {19.4.0},",
-        "  url = {https://www.3gpp.org/dynareport/22.837.htm}",
+        "  url = {https://www.3gpp.org/dynareport/22837.htm}",
         "}",
       ].join("\n"),
     );

@@ -71,7 +71,7 @@ describe("extractBibEntryQuery", () => {
       type = {TS},
       number = {23.137},
       revision = {20.0.0},
-      url = {https://www.3gpp.org/dynareport/23.137.htm}
+      url = {https://www.3gpp.org/dynareport/23137.htm}
     }`);
     expect(extractBibEntryQuery(splitFields!).threeGpp).toEqual({
       type: "TS",
@@ -282,7 +282,7 @@ describe("validateBibtex", () => {
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
       number: "22.837",
-      url: "https://www.3gpp.org/dynareport/22.837.htm",
+      url: "https://www.3gpp.org/dynareport/22837.htm",
       threeGpp: { type: "TR", number: "22.837", version: "19.4.0", release: 19 },
       source: "3gpp",
       isPreprint: false,
@@ -322,7 +322,7 @@ describe("validateBibtex", () => {
     expect(bibtex).toContain("revision = {19.4.0}");
     expect(bibtex).toContain("month = jun");
     expect(bibtex).toContain("year = {2024}");
-    expect(bibtex).toContain("url = {https://www.3gpp.org/dynareport/22.837.htm}");
+    expect(bibtex).toContain("url = {https://www.3gpp.org/dynareport/22837.htm}");
     expect(bibtex).not.toContain("Wrong");
     expect(bibtex).not.toContain("1999");
     const resolved = await resolvePaper(db, "TR 22.837 V19.4.0");
@@ -339,7 +339,7 @@ describe("validateBibtex", () => {
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
       number: "22.137",
-      url: "https://www.3gpp.org/dynareport/22.137.htm",
+      url: "https://www.3gpp.org/dynareport/22137.htm",
       threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
       source: "3gpp",
       isPreprint: false,
@@ -394,7 +394,7 @@ describe("validateBibtex", () => {
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
       number: "22.137",
-      url: "https://www.3gpp.org/dynareport/22.137.htm",
+      url: "https://www.3gpp.org/dynareport/22137.htm",
       threeGpp: { type: "TS", number: "22.137", version: "21.0.0", release: 21 },
       source: "3gpp",
       isPreprint: false,
@@ -418,7 +418,7 @@ describe("validateBibtex", () => {
     expect(output.results[0]!.bibtex).toContain("number = {22.137}");
     expect(output.results[0]!.bibtex).toContain("revision = {21.0.0}");
     expect(output.results[0]!.bibtex).toContain("year = {2026}");
-    expect(output.results[0]!.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22.137.htm}");
+    expect(output.results[0]!.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22137.htm}");
   });
 
   it("validates entries using the split type/number/revision fields and dynareport URL", async () => {
@@ -430,7 +430,7 @@ describe("validateBibtex", () => {
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
       number: "23.137",
-      url: "https://www.3gpp.org/dynareport/23.137.htm",
+      url: "https://www.3gpp.org/dynareport/23137.htm",
       threeGpp: { type: "TS", number: "23.137", version: "20.0.0", release: 20 },
       source: "3gpp",
       isPreprint: false,
@@ -458,7 +458,7 @@ describe("validateBibtex", () => {
     expect(bibtex).toContain("type = {TS}");
     expect(bibtex).toContain("number = {23.137}");
     expect(bibtex).toContain("revision = {20.0.0}");
-    expect(bibtex).toContain("url = {https://www.3gpp.org/dynareport/23.137.htm}");
+    expect(bibtex).toContain("url = {https://www.3gpp.org/dynareport/23137.htm}");
     expect(bibtex).toContain("year = {2026}");
   });
 

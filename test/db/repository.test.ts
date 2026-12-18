@@ -172,7 +172,7 @@ describe("paper repository", () => {
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
       number: "38.300",
-      url: "https://www.3gpp.org/dynareport/38.300.htm",
+      url: "https://www.3gpp.org/dynareport/38300.htm",
       threeGpp: { type: "TS", number: "38.300", version: "19.5.0", release: 19 },
       source: "3gpp",
       isPreprint: false,
@@ -186,7 +186,7 @@ describe("paper repository", () => {
     expect(saved.bibtex).toContain("type = {TS}");
     expect(saved.bibtex).toContain("number = {38.300}");
     expect(saved.bibtex).toContain("revision = {19.5.0}");
-    expect(saved.bibtex).toContain("url = {https://www.3gpp.org/dynareport/38.300.htm}");
+    expect(saved.bibtex).toContain("url = {https://www.3gpp.org/dynareport/38300.htm}");
 
     for (const identifier of [
       "3gpp:38.300@19.5.0",
@@ -205,7 +205,7 @@ describe("paper repository", () => {
       year: 2026,
       month: 9,
       number: "38.300",
-      url: "https://www.3gpp.org/dynareport/38.300.htm",
+      url: "https://www.3gpp.org/dynareport/38300.htm",
       threeGpp: { type: "TS", number: "38.300", version: "18.12.0", release: 18 },
     });
     expect(otherVersion.canonicalKey).toBe("3gpp:38.300@18.12.0");
@@ -281,15 +281,20 @@ describe("paper repository", () => {
         "2026-12-18T00:00:00.000Z",
       );
     sqlite.applyMigrations(["0003_3gpp_bibtex_fields.sql"]);
+    const afterSplit = (await resolvePaper(db, "3gpp:22.137@19.1.0")).paper!;
+    expect(afterSplit.bibtex).toContain("type = {TS},");
+    expect(afterSplit.bibtex).toContain("number = {22.137},");
+    expect(afterSplit.bibtex).toContain("revision = {19.1.0},");
+    expect(afterSplit.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22.137.htm}");
+    expect(afterSplit.bibtex).not.toContain("22137-j10.zip");
+
+    sqlite.applyMigrations(["0004_3gpp_dynareport_no_dot.sql"]);
     const row = (await resolvePaper(db, "3gpp:22.137@19.1.0")).paper!;
-    expect(row.bibtex).toContain("type = {TS},");
-    expect(row.bibtex).toContain("number = {22.137},");
-    expect(row.bibtex).toContain("revision = {19.1.0},");
-    expect(row.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22.137.htm}");
-    expect(row.bibtex).not.toContain("22137-j10.zip");
+    expect(row.bibtex).toContain("url = {https://www.3gpp.org/dynareport/22137.htm}");
+    expect(row.bibtex).not.toContain("dynareport/22.137.htm");
     const metadata = JSON.parse(row.metadata_json);
     expect(metadata.number).toBe("22.137");
-    expect(metadata.url).toBe("https://www.3gpp.org/dynareport/22.137.htm");
+    expect(metadata.url).toBe("https://www.3gpp.org/dynareport/22137.htm");
     expect(metadata.threeGpp).toEqual({ type: "TS", number: "22.137", version: "19.1.0", release: 19 });
   });
 
@@ -302,7 +307,7 @@ describe("paper repository", () => {
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
       number: "22.137",
-      url: "https://www.3gpp.org/dynareport/22.137.htm",
+      url: "https://www.3gpp.org/dynareport/22137.htm",
       threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
       source: "3gpp",
       isPreprint: false,

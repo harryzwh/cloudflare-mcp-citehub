@@ -62,7 +62,7 @@ describe("lookupThreeGpp", () => {
       entryType: "techreport",
       institution: "3rd Generation Partnership Project",
       number: "22.137",
-      url: "https://www.3gpp.org/dynareport/22.137.htm",
+      url: "https://www.3gpp.org/dynareport/22137.htm",
       source: "3gpp",
       isPreprint: false,
       threeGpp: { type: "TS", number: "22.137", version: "19.1.0", release: 19 },
@@ -102,7 +102,7 @@ describe("lookupThreeGpp", () => {
     expect(records).toHaveLength(1);
     expect(records[0]!.threeGpp).toEqual({ type: "TS", number: "38.300", version: "19.5.0", release: 19 });
     expect(records[0]!.number).toBe("38.300");
-    expect(records[0]!.url).toBe("https://www.3gpp.org/dynareport/38.300.htm");
+    expect(records[0]!.url).toBe("https://www.3gpp.org/dynareport/38300.htm");
     expect(calls.some((call) => call.url.endsWith("38300-j40.zip"))).toBe(false);
   });
 
@@ -124,7 +124,7 @@ describe("lookupThreeGpp", () => {
     const records = await lookupThreeGpp({ specNumber: "38.843", version: "18.0.0" }, env, { fetchImpl });
     expect(records).toHaveLength(1);
     expect(records[0]!.number).toBe("38.843");
-    expect(records[0]!.url).toBe("https://www.3gpp.org/dynareport/38.843.htm");
+    expect(records[0]!.url).toBe("https://www.3gpp.org/dynareport/38843.htm");
     expect(records[0]!.alternativeTitles).toBeUndefined();
   });
 });

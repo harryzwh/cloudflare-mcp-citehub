@@ -41,8 +41,11 @@ describe("3GPP specification references", () => {
     expect(
       parseThreeGppSpecReference("https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip"),
     ).toEqual({ number: "38.300", version: "19.5.0" });
-    expect(parseThreeGppSpecReference("https://www.3gpp.org/dynareport/23.137.htm")).toEqual({
+    expect(parseThreeGppSpecReference("https://www.3gpp.org/dynareport/23137.htm")).toEqual({
       number: "23.137",
+    });
+    expect(parseThreeGppSpecReference("https://www.3gpp.org/dynareport/38101-1.htm")).toEqual({
+      number: "38.101-1",
     });
   });
 
@@ -76,7 +79,8 @@ describe("3GPP archive filenames", () => {
     expect(threeGppArchiveZipUrl("38.300", "19.5.0")).toBe(
       "https://www.3gpp.org/ftp/Specs/archive/38_series/38.300/38300-j50.zip",
     );
-    expect(threeGppDynaReportUrl("23.137")).toBe("https://www.3gpp.org/dynareport/23.137.htm");
+    expect(threeGppDynaReportUrl("23.137")).toBe("https://www.3gpp.org/dynareport/23137.htm");
+    expect(threeGppDynaReportUrl("38.101-1")).toBe("https://www.3gpp.org/dynareport/38101-1.htm");
   });
 });
 
